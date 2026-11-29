@@ -22,6 +22,7 @@ export function IntentForm({
   const [keywords, setKeywords] = useState(editingIntent?.keywords.join("，") || "");
   const [excluded, setExcluded] = useState(editingIntent?.excluded_keywords.join("，") || "");
   const [preferences, setPreferences] = useState(editingIntent?.preferences.join("，") || "");
+  const generation = useRef("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   async function submit(e: FormEvent) {
@@ -30,9 +31,10 @@ export function IntentForm({
     setError("");
     try {
       if (!parsed) {
-        const result = await api<{ parsed: Parsed }>("/intents/parse", "POST", {
+        const result = await api<{ parsed: Parsed; generation?: string }>("/intents/parse", "POST", {
           raw_query: query,
-        });
+        }, undefined, { "X-Yandu-Confirmation": "1" });
+        generation.current = result.generation || "";
         setParsed(result.parsed);
         setKeywords(result.parsed.keywords.join("，"));
         setExcluded(result.parsed.excluded_keywords.join("，"));
@@ -46,7 +48,7 @@ export function IntentForm({
             excluded_keywords: excluded.split(/[，,\s]+/).filter(Boolean),
             preferences: preferences.split(/[，,\s]+/).filter(Boolean),
           },
-        });
+        }, undefined, generation.current ? { "X-Yandu-Generation": generation.current } : undefined);
         onDone();
       }
     } catch (e) {
@@ -72,6 +74,7 @@ export function IntentForm({
           value={query}
           onChange={(e) => {
             setQuery(e.target.value);
+            generation.current = "";
             setParsed(null);
           }}
           placeholder="例如：蹲一个万柳附近、300 元以内的静音鼠标"
@@ -227,6 +230,7 @@ export function PublishWorkspace({ meta, onDone, onDraftPublished }: Common & { 
     return () => { alive = false; };
   }, []);
 
+  const importAttempt = useRef<{ text: string; id: string } | null>(null);
   async function importLines() {
     if (!lines.length || lines.length > 10) {
       setError("每次可导入 1–10 件商品，每行一件");
@@ -239,7 +243,10 @@ export function PublishWorkspace({ meta, onDone, onDraftPublished }: Common & { 
     setBusy(true);
     setError("");
     try {
-      const imported = await api<ItemDraft[]>("/item-drafts/import", "POST", { text: source });
+      if (importAttempt.current?.text !== source) importAttempt.current = { text: source, id: crypto.randomUUID() };
+      const imported = await api<ItemDraft[]>("/item-drafts/import", "POST", { text: source }, undefined,
+        { "X-Yandu-Attempt": importAttempt.current.id });
+      importAttempt.current = null;
       setDrafts((existing) => [...imported, ...existing]);
       setSource("");
       setNotice(`已导入 ${imported.length} 件待发布商品。请逐件核对，可按需补充照片。`);
@@ -312,7 +319,7 @@ export function PublishWorkspace({ meta, onDone, onDraftPublished }: Common & { 
     </div>
     <div hidden={tab !== "single"}><PublishForm meta={meta} onDone={onDone} /></div>
     <div hidden={tab !== "batch"}><div className="stack-form">
-      {meta.vision_enabled && <VisionBatchImporter meta={meta} disabled={busy} onBusyChange={setImageBusy}
+      {meta.vision_enabled && <VisionBatchImporter meta={meta} active={tab === "batch" && !activeDraft} disabled={busy} onBusyChange={setImageBusy}
         onImported={imported => {
           setDrafts(existing => [...imported, ...existing.filter(draft => !imported.some(row => row.id === draft.id))]);
           setNotice(imported.length ? `已保存 ${imported.length} 件识图草稿。请确认价格、成色和校区，按需补充单件照片后发布。`
@@ -398,15 +405,25 @@ export function PublishForm({
   const [description, setDescription] = useState(editingItem?.description || draft?.description || "");
   const [category, setCategory] = useState(editingItem?.category || draft?.category || prefill?.category || "");
   const [price, setPrice] = useState(editingItem ? String(editingItem.price) : draft?.price != null ? String(draft.price) : "");
-  const [campus, setCampus] = useState(editingItem?.campus || draft?.campus || prefill?.campus || meta.campuses[0]);
-  const [condition, setCondition] = useState(editingItem?.condition_grade || draft?.condition_grade || "95新");
+  const [campus, setCampus] = useState(editingItem?.campus ?? draft?.campus ?? prefill?.campus ?? meta.campuses[0]);
+  const [condition, setCondition] = useState(editingItem?.condition_grade ?? draft?.condition_grade ?? "95新");
   const [tags, setTags] = useState((editingItem?.tags || draft?.tags || []).join("，"));
+  const attempt = useRef(draft?.text_telemetry?.attempt || "");
+  const sources = useRef<Record<string, string>>({ ...draft?.text_telemetry?.sources });
+  const blanks = useRef<Record<string, string>>({ ...draft?.text_telemetry?.blanks });
+  const manualDefaults = useRef(new Set<string>());
+  const telemetryHeaders = () => attempt.current ? {
+    "X-Yandu-Attempt": attempt.current, "X-Yandu-Sources": JSON.stringify(sources.current),
+    "X-Yandu-Blanks": JSON.stringify(blanks.current),
+  } : undefined;
 
   const payload = () => ({
     title: title.trim(), description: description.trim(), category,
     price: price === "" ? null : Number(price), campus,
     condition_grade: condition, tags: tags.split(/[，,\s]+/).filter(Boolean), images,
   });
+  const latestValues = useRef(payload());
+  latestValues.current = payload();
 
   async function saveDraft() {
     if (!draft) return;
@@ -418,7 +435,7 @@ export function PublishForm({
         ...values, raw: raw.trim() || draft.raw,
         title: values.title || null, description: values.description || null,
         category: values.category || null,
-      });
+      }, undefined, telemetryHeaders());
       onDraftSaved?.(saved);
     } catch (e) {
       setError((e as Error).message);
@@ -435,10 +452,29 @@ export function PublishForm({
     setParsing(true);
     setError("");
     try {
-      const result = await api<{ parsed: ParsedItem }>("/items/parse", "POST", {
+      if (!editingItem && !attempt.current) attempt.current = crypto.randomUUID();
+      const result = await api<{ parsed: ParsedItem; generation?: string; variant?: string }>("/items/parse", "POST", {
         raw: raw.trim(),
-      });
+      }, undefined, attempt.current ? { "X-Yandu-Attempt": attempt.current } : undefined);
       const p = result.parsed;
+      const before = latestValues.current;
+      if (result.generation) {
+        for (const field of ["title", "description", "category", "price", "campus", "condition_grade", "tags"] as const) {
+          const value = p[field];
+          if (value !== null && value !== "" && (!Array.isArray(value) || value.length > 0)) {
+            sources.current[field] = result.generation;
+            delete blanks.current[field];
+          } else if (!sources.current[field]
+              && (before[field] === null || before[field] === "" || (field === "tags" && !before.tags.length))) {
+            blanks.current[field] = result.generation;
+          } else if (result.variant === "B" && !draft && !prefill && !sources.current[field]
+              && (field === "campus" || field === "condition_grade") && !manualDefaults.current.has(field)) {
+            // A form default is not a fact supplied by the seller.
+            if (field === "campus") setCampus(""); else setCondition("");
+            blanks.current[field] = result.generation;
+          }
+        }
+      }
       if (p.title) setTitle(p.title);
       if (p.description) setDescription(p.description);
       if (p.category) setCategory(p.category);
@@ -492,12 +528,13 @@ export function PublishForm({
     setError("");
     try {
       const values = payload();
+      const telemetry = telemetryHeaders();
       if (editingItem) {
         await api<Item>(`/items/${editingItem.id}`, "PATCH", values);
       } else if (draft) {
-        await api<Item>(`/item-drafts/${draft.id}/publish`, "POST", values);
+        await api<Item>(`/item-drafts/${draft.id}/publish`, "POST", values, undefined, telemetry);
       } else {
-        await api<Item>("/items/", "POST", values);
+        await api<Item>("/items/", "POST", values, undefined, telemetry);
       }
       onDone();
     } catch (e) {
@@ -584,6 +621,10 @@ export function PublishForm({
       {meta.vision_enabled && <VisionPublisher images={images} categories={meta.categories}
         values={{ title, description, category, tags }} disabled={busy || uploading || parsing}
         onApply={(values) => {
+          for (const field of Object.keys(values)) {
+            delete sources.current[field];
+            delete blanks.current[field];
+          }
           if (values.title !== undefined) setTitle(values.title);
           if (values.description !== undefined) setDescription(values.description);
           if (values.category !== undefined) setCategory(values.category);
@@ -642,9 +683,11 @@ export function PublishForm({
         <label>
           所在校区
           <select
+            required
             value={campus}
-            onChange={(e) => setCampus(e.target.value)}
+            onChange={(e) => { manualDefaults.current.add("campus"); setCampus(e.target.value); }}
           >
+            {!campus && <option value="">请选择校区</option>}
             {meta.campuses.map((c) => (
               <option key={c}>{c}</option>
             ))}
@@ -653,9 +696,11 @@ export function PublishForm({
         <label>
           商品成色
           <select
+            required
             value={condition}
-            onChange={(e) => setCondition(e.target.value)}
+            onChange={(e) => { manualDefaults.current.add("condition_grade"); setCondition(e.target.value); }}
           >
+            {!condition && <option value="">请选择成色</option>}
             {meta.conditions.map((c) => (
               <option key={c}>{c}</option>
             ))}
@@ -707,6 +752,10 @@ export function WantedForm({
   const [category, setCategory] = useState(editingWanted?.category || initialIntent?.category || "");
   const [budget, setBudget] = useState(editingWanted?.budget != null ? String(editingWanted.budget) : initialIntent?.max_price != null ? String(initialIntent.max_price) : "");
   const [campus, setCampus] = useState(editingWanted?.campus || initialIntent?.campus || "不限校区");
+  const generation = useRef("");
+  const preserved = useRef<Record<string, string>>({});
+  const latestEditable = useRef({ category, budget });
+  latestEditable.current = { category, budget };
 
   async function smartFill() {
     if (raw.trim().length < 2) {
@@ -716,10 +765,15 @@ export function WantedForm({
     setParsing(true);
     setError("");
     try {
-      const result = await api<{ parsed: ParsedWanted }>("/wanted/parse", "POST", {
+      const result = await api<{ parsed: ParsedWanted; generation?: string }>("/wanted/parse", "POST", {
         raw: raw.trim(),
-      });
+      }, undefined, { "X-Yandu-Confirmation": "1" });
       const p = result.parsed;
+      generation.current = result.generation || "";
+      preserved.current = {};
+      const before = latestEditable.current;
+      if (!p.category && before.category) preserved.current.category = before.category;
+      if (p.budget == null && before.budget !== "") preserved.current.budget = String(Number(before.budget));
       if (p.title) setTitle(p.title);
       if (p.description) setDescription(p.description);
       if (p.category) setCategory(p.category);
@@ -746,10 +800,17 @@ export function WantedForm({
         campus,
         ...(!editingWanted && initialIntent ? { intent_id: initialIntent.id } : {}),
       };
+      const changes = Object.fromEntries(Object.entries(preserved.current).map(([field, value]) => {
+        const final = field === "category" ? payload.category : payload.budget;
+        return [field, final == null ? "removed" : value === String(final) ? "same" : "replaced"];
+      }));
+      const headers = generation.current ? {
+        "X-Yandu-Generation": generation.current, "X-Yandu-Preserved": JSON.stringify(changes),
+      } : undefined;
       if (editingWanted) {
-        await api(`/wanted/${editingWanted.id}`, "PATCH", payload);
+        await api(`/wanted/${editingWanted.id}`, "PATCH", payload, undefined, headers);
       } else {
-        await api("/wanted/", "POST", payload);
+        await api("/wanted/", "POST", payload, undefined, headers);
       }
       onDone();
     } catch (e) {

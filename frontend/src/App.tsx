@@ -620,8 +620,9 @@ export default function App() {
   const intents = useResource<Intent[]>(
     "/intents/my",
     revision,
-    view === "intents" && !!user,
-    true,
+    (view === "intents" || (modal === "detail" && !selected?.is_owner)) && !!user,
+    view === "intents",
+    user?.id,
   );
   const wanted = useResource<Wanted[]>(
     "/wanted/?" + new URLSearchParams({ q: query }).toString(),
@@ -739,7 +740,7 @@ export default function App() {
             className="text-button"
             onClick={() => {
               void operate(() =>
-                api(`/notifications/${n.id}/read`, "PATCH"),
+                api(`/notifications/${n.id}/open`, "PATCH"),
               );
               void openItem(n.item);
             }}
@@ -2397,6 +2398,30 @@ export default function App() {
                     <MessageCircle size={16} />{detailFromChat ? "返回聊天" : "联系卖家"}
                   </button>
                 </div>
+              )}
+              {!selected.is_owner && user && intents.data?.some((task) => task.status !== "COMPLETED") && (
+                <details key={selected.id}>
+                  <summary>我在代蹲中找到了这件商品</summary>
+                  <form onSubmit={(event) => {
+                    event.preventDefault();
+                    const taskId = new FormData(event.currentTarget).get("task");
+                    if (!taskId) return;
+                    void operate(async () => {
+                      await api(`/intents/${encodeURIComponent(String(taskId))}/complete`, "POST",
+                        { item_id: selected.id, source: "catalog" });
+                      setModal(null);
+                    }, "已关联所选商品并结束代蹲");
+                  }}>
+                    <label>对应的代蹲任务
+                      <select name="task" required defaultValue="">
+                        <option value="" disabled>选择任务</option>
+                        {intents.data.filter((task) => task.status !== "COMPLETED").map((task) =>
+                          <option key={task.id} value={task.id}>{task.raw_query}</option>)}
+                      </select>
+                    </label>
+                    <button className="button secondary" disabled={busy}>选这件，结束代蹲</button>
+                  </form>
+                </details>
               )}
               <div className="detail-links">
                 <button

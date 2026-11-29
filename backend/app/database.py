@@ -5,7 +5,7 @@ from sqlalchemy import delete, text, update
 from .migrations import upgrade_buyer_agent, upgrade_marketplace, upgrade_login_sessions
 from .models import Base, Intent, Item, LoginSession, Wanted
 # Register optional-feature tables for app startup and standalone migration tools.
-from . import chat_email  # noqa: F401
+from . import chat_email, recall_telemetry  # noqa: F401
 
 
 def prepare_database(engine):

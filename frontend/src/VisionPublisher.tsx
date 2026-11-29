@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { ScanLine } from "lucide-react";
 import { api } from "./api";
+import { trackAi } from "./telemetry";
 
 type Fields = { title: string; category: string; description: string; tags: string };
 type Field = keyof Fields;
@@ -12,7 +13,11 @@ type Draft = {
   tags: string[];
   uncertainties: string[];
 };
+type DisplayedDraft = Draft & { generation: string };
 const fields: Field[] = ["title", "category", "description", "tags"];
+function hasSuggestion(draft: Draft, field: Field) {
+  return field === "tags" ? draft.tags.some(tag => Boolean(tag.trim())) : Boolean(draft[field]?.trim());
+}
 const labels: Record<Field, string> = { title: "标题", category: "分类", description: "描述", tags: "标签" };
 
 export function VisionPublisher({ images, categories, values, disabled, onApply }: {
@@ -22,7 +27,8 @@ export function VisionPublisher({ images, categories, values, disabled, onApply 
   const [selected, setSelected] = useState<string[]>(images.slice(0, 1));
   const [note, setNote] = useState("");
   const [loading, setLoading] = useState(false);
-  const [result, setResult] = useState<Draft | null>(null);
+  const [result, setResult] = useState<DisplayedDraft | null>(null);
+  const resultsPanel = useRef<HTMLDivElement>(null);
   const [suggestions, setSuggestions] = useState<Fields>({ title: "", category: "", description: "", tags: "" });
   // Each selection approves replacement of one specific value, never a later edit.
   const [approved, setApproved] = useState<Partial<Fields>>({});
@@ -59,6 +65,23 @@ export function VisionPublisher({ images, categories, values, disabled, onApply 
   useEffect(() => () => { request.current++; controller.current?.abort(); }, []);
 
   useEffect(() => {
+    const panel = resultsPanel.current;
+    if (!panel || result?.status !== "ready") return;
+    function record() {
+      for (const field of fields) {
+        if (result && hasSuggestion(result, field))
+          void trackAi("vision_draft", "shown_" + field, result.generation, {});
+      }
+    }
+    // A ready response may land while the publish tab is hidden.
+    const observer = new IntersectionObserver((entries) => {
+      if (entries.some(entry => entry.isIntersecting)) { record(); observer.disconnect(); }
+    });
+    observer.observe(panel);
+    return () => observer.disconnect();
+  }, [result]);
+
+  useEffect(() => {
     setApproved((previous) => Object.fromEntries(Object.entries(previous)
       .filter(([field, value]) => values[field as Field] === value)));
   }, [values.title, values.category, values.description, values.tags]);
@@ -68,6 +91,7 @@ export function VisionPublisher({ images, categories, values, disabled, onApply 
     invalidate();
     const id = ++request.current;
     const photoSet = imageKey;
+    const generation = crypto.randomUUID();
     const baseline = { ...values };
     const abort = new AbortController();
     controller.current = abort;
@@ -75,12 +99,14 @@ export function VisionPublisher({ images, categories, values, disabled, onApply 
     const timeout = window.setTimeout(() => { timedOut = true; abort.abort(); }, 65000);
     setLoading(true);
     try {
-      const draft = await api<Draft>("/items/vision-draft", "POST", { images: selected, note: note.trim() }, abort.signal);
+      const draft = await api<Draft>("/items/vision-draft", "POST", {
+        images: selected, note: note.trim(), attempt_id: generation,
+      }, abort.signal);
       if (id !== request.current || photoSet !== latestImageKey.current) return;
       const next = { title: draft.title || "", category: draft.category || "",
         description: draft.description || "", tags: draft.tags.join("，") };
       setSuggestions(next);
-      setResult(draft);
+      setResult({ ...draft, generation });
       setApproved(Object.fromEntries(fields.filter((field) => next[field]
         && !baseline[field].trim() && baseline[field] === latestValues.current[field])
         .map((field) => [field, baseline[field]])));
@@ -111,6 +137,13 @@ export function VisionPublisher({ images, categories, values, disabled, onApply 
       return;
     }
     onApply(next);
+    for (const field of chosen) {
+      if (hasSuggestion(result, field) && next[field]) {
+        // Covers a click before the browser has delivered its intersection callback.
+        void trackAi("vision_draft", "shown_" + field, result.generation, {});
+        void trackAi("vision_draft", "applied_" + field, result.generation, {});
+      }
+    }
     setApproved({});
     setError("");
     setNotice("所选建议已填入下方表单，请核对价格、成色和校区后发布。");
@@ -144,7 +177,7 @@ export function VisionPublisher({ images, categories, values, disabled, onApply 
       <p className="hint">点击后，所选照片及补充说明将发送至识图服务。建议选择整体照、文字标签和细节照。</p>
     </> : <p className="hint">先添加商品照片，即可使用识图发布。</p>}
     {loading && <p role="status" className="hint">正在生成建议，你可以继续填写下方信息…</p>}
-    {result && <div className="vision-results">
+    {result && <div className="vision-results" ref={resultsPanel}>
       <strong>AI 建议，请核对后使用</strong>
       {result.status === "ready" ? <>
         <p className="hint">已有内容默认不替换；修改原表单后，对应选项会取消勾选。</p>

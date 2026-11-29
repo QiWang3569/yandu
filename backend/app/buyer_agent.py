@@ -70,7 +70,7 @@ def chat_json(system: str, payload, settings: Settings, max_tokens=2500):
         raise ModelUnavailable('model_unavailable') from None
 
 
-def review_candidates(intent: dict, items: list[dict], settings: Settings) -> list[Assessment]:
+def review_candidates(intent: dict, items: list[dict], settings: Settings, *, variant='A') -> list[Assessment]:
     if not items:
         return []
     system = (
@@ -91,6 +91,9 @@ def review_candidates(intent: dict, items: list[dict], settings: Settings) -> li
         '"evidence":[{"criterion":"静音","quote":"静音无线鼠标"}],'
         '"questions":["是否包含接收器？"]}]}。'
     )
+    if variant == 'B':
+        system += ('逐条核对必需项与排除项。例：买家要求蓝牙且不要接收器，商品只写“无线”时判 UNCERTAIN，'
+                   '问清连接方式；商品明确写“仅支持接收器”时判 NO_MATCH。偏好颜色没写不影响硬条件。')
     response = chat_json(system, {'intent': intent, 'items': items}, settings, max_tokens=5000)
     try:
         if set(response) != {'assessments'} or not isinstance(response['assessments'], list):

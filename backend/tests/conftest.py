@@ -16,13 +16,13 @@ def isolate_local_environment(monkeypatch):
     # Tests must not inherit credentials or provider settings from a developer's .env.
     for name in ('APP_ENV', 'SESSION_COOKIE_SECURE', 'AI_MODE', 'EMBEDDING_MODE', 'DEEPSEEK_API_KEY', 'DEEPSEEK_BASE_URL', 'DEEPSEEK_MODEL',
                  'EMBEDDING_API_KEY', 'EMBEDDING_BASE_URL', 'EMBEDDING_MODEL', 'MODEL_THINKING',
-                 'MODEL_TIMEOUT_SECONDS', 'MATCH_MAX_ATTEMPTS', 'MATCH_THRESHOLD', 'DATABASE_URL',
+                 'AI_EXPERIMENTS', 'MODEL_TIMEOUT_SECONDS', 'MATCH_MAX_ATTEMPTS', 'MATCH_THRESHOLD', 'DATABASE_URL',
                  'DEMO_MODE', 'ALLOWED_ORIGINS', 'AUTH_CODE_SECRET', 'SMTP_HOST',
                  'SMTP_PORT', 'SMTP_USER', 'SMTP_PASSWORD', 'SMTP_FROM',
                  'CHAT_EMAIL_ENABLED', 'PUBLIC_APP_URL', 'CHAT_EMAIL_DELAY_SECONDS',
                  'CHAT_EMAIL_COOLDOWN_SECONDS'):
         monkeypatch.delenv(name, raising=False)
-    for name in ('VISION_ENABLED', 'VISION_API_KEY', 'VISION_BASE_URL', 'VISION_MODEL',
+    for name in ('RECALL_VECTOR_SHADOW', 'VISION_ENABLED', 'VISION_API_KEY', 'VISION_BASE_URL', 'VISION_MODEL',
                  'VISION_THINKING', 'VISION_TIMEOUT_SECONDS', 'VISION_HOURLY_LIMIT'):
         monkeypatch.delenv(name, raising=False)
 

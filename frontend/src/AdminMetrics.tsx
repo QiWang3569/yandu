@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { AiTelemetryMetrics } from './AiTelemetryMetrics';
 import {
   Users,
   UserPlus,
@@ -770,6 +771,7 @@ export function AdminMetrics({
           </div>
 
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))', gap: '16px' }}>
+            <div style={{ gridColumn: '1 / -1' }}><AiTelemetryMetrics /></div>
             {/* AI 代蹲价值 */}
             <div style={panelStyle}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '14px' }}>

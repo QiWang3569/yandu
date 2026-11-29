@@ -201,7 +201,7 @@ def recall_candidates_for_intent(
     limit: int = 10,
 ) -> list[tuple[dict, float]]:
     """Unified Stage 1 + Stage 2 recall for background buyer-agent & wanted matching."""
-    query = apply_intent_filters(select(Item), intent, demo_mode=True, item_id=item_id)
+    query = apply_intent_filters(select(Item), intent, demo_mode=settings.demo_mode, item_id=item_id)
     if exclude_item_ids:
         query = query.where(Item.id.not_in(exclude_item_ids))
     if settings.embedding_mode == 'remote':
