@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 
 from .buyer_agent import ModelUnavailable, chat_json
 from .config import Settings
+from .observability import MODEL_FALLBACKS, collect_provider_usage, model_operation
 from .models import ActionLog, Announcement, Intent, Item, User, Wanted, now
 from .schemas import CAMPUSES, CATEGORIES, CONDITIONS, ExplicitParsedItem, ParsedIntent, ParsedItem, ParsedWanted
 
@@ -154,7 +155,8 @@ def parse_intent(query: str, settings: Settings, *, variant='A') -> ParsedIntent
         system += ('对照：必须静音→keywords 加静音；最好静音→preferences 加静音；'
                    '不要静音款→excluded_keywords 加静音。不要把可选条件提升为要求，不要漏掉否定。')
     try:
-        return ParsedIntent.model_validate(chat_json(system, {'query': query}, settings))
+        with model_operation('intent_parse'):
+            return ParsedIntent.model_validate(chat_json(system, {'query': query}, settings))
     except (ModelUnavailable, ValueError, TypeError):
         raise HTTPException(502, '需求解析服务暂时不可用或返回无效条件，请稍后重试。') from None
 
@@ -197,8 +199,10 @@ def parse_item(raw: str, settings: Settings, *, variant='A') -> ParsedItem:
     if variant == 'B':
         system += '仅填写来自原文的可核实信息。未说明价格、成色、校区等字段时留 null；不要补默认值。没有明确标签则返回空数组。'
     try:
-        return output.model_validate(chat_json(system, {'description': raw}, settings))
+        with model_operation('item_parse'):
+            return output.model_validate(chat_json(system, {'description': raw}, settings))
     except (ModelUnavailable, ValueError, TypeError):
+        MODEL_FALLBACKS.labels(node='item_parse').inc()
         local = parse_item_local(raw)
         return explicit_local_fields(raw, local) if variant == 'B' else local
 
@@ -226,6 +230,8 @@ def understand_intent(
     except HTTPException:
         if not fallback:
             raise
+        if settings.ai_mode == 'remote':
+            MODEL_FALLBACKS.labels(node='intent_parse').inc()
         return parse_local(query)
 
 
@@ -261,18 +267,21 @@ def parse_natural_language(
 def embed(text: str, settings: Settings) -> list[float] | None:
     if settings.embedding_mode == 'local':
         return None
-    try:
-        with httpx.Client(timeout=settings.model_timeout) as client:
-            r = client.post(settings.embedding_url.rstrip('/') + '/embeddings',
-                headers={'Authorization': f'Bearer {settings.embedding_key}'},
-                json={'model': settings.embedding_model, 'input': text, 'dimensions': 1536})
-            r.raise_for_status()
-            vector = r.json()['data'][0]['embedding']
-            if len(vector) != 1536 or not all(type(n) in (int, float) and math.isfinite(n) for n in vector):
-                raise ValueError('invalid embedding')
-            return vector
-    except (httpx.HTTPError, ValueError, KeyError, IndexError, TypeError, AttributeError):
-        raise HTTPException(502, '向量服务暂时不可用，本次操作尚未保存，请稍后重试。')
+    with model_operation('embedding'):
+        try:
+            with httpx.Client(timeout=settings.model_timeout) as client:
+                r = client.post(settings.embedding_url.rstrip('/') + '/embeddings',
+                    headers={'Authorization': f'Bearer {settings.embedding_key}'},
+                    json={'model': settings.embedding_model, 'input': text, 'dimensions': 1536})
+                r.raise_for_status()
+                body = r.json()
+                collect_provider_usage(body)
+                vector = body['data'][0]['embedding']
+                if len(vector) != 1536 or not all(type(n) in (int, float) and math.isfinite(n) for n in vector):
+                    raise ValueError('invalid embedding')
+                return vector
+        except (httpx.HTTPError, ValueError, KeyError, IndexError, TypeError, AttributeError):
+            raise HTTPException(502, '向量服务暂时不可用，本次操作尚未保存，请稍后重试。')
 
 
 def model_name(settings: Settings):
