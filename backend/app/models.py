@@ -33,6 +33,22 @@ class User(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=now, server_default=func.now())
 
 
+class TelemetryEvent(Base):
+    __tablename__ = 'ai_telemetry_events'
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    actor_id: Mapped[str] = mapped_column(ForeignKey('users.id'))
+    node: Mapped[str] = mapped_column(String(32))
+    event: Mapped[str] = mapped_column(String(40))
+    attempt_id: Mapped[str] = mapped_column(String(128))
+    variant: Mapped[str] = mapped_column(String(32))
+    data: Mapped[dict] = mapped_column(JSON)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
+    __table_args__ = (
+        UniqueConstraint('actor_id', 'node', 'event', 'attempt_id'),
+        Index('idx_ai_telemetry_window', 'node', 'event', 'created_at'),
+    )
+
+
 class EmailChallenge(Base):
     __tablename__ = 'email_challenges'
     email: Mapped[str] = mapped_column(String(254), primary_key=True)
@@ -149,6 +165,7 @@ class ItemDraft(Base):
     tags: Mapped[list] = mapped_column(JSON, default=list)
     images: Mapped[list] = mapped_column(JSON, default=list)
     clarification: Mapped[str | None] = mapped_column(Text, nullable=True)
+    text_telemetry: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=now)
     __table_args__ = (Index('idx_item_drafts_seller', 'seller_id', 'created_at'),)
@@ -167,6 +184,7 @@ class Intent(Base):
     preferences: Mapped[list] = mapped_column(JSON, default=list)
     condition_grade: Mapped[str | None] = mapped_column(String(20), nullable=True)
     status: Mapped[str] = mapped_column(String(20), default='ACTIVE')
+    condition_version: Mapped[str] = mapped_column(String(36), default=uid, server_default='initial')
     completed_item_id: Mapped[str | None] = mapped_column(ForeignKey('items.id'), nullable=True)
     embedding: Mapped[list | None] = mapped_column(JSON().with_variant(Vector(1536), 'postgresql'), nullable=True)
     embedding_model: Mapped[str] = mapped_column(String(100), default='local-keyword')

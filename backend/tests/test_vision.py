@@ -165,7 +165,7 @@ def test_inflight_deduplication_and_concurrency(monkeypatch):
         gate = asyncio.Event()
         calls = []
 
-        async def recognize(images, note):
+        async def recognize(images, note, variant):
             calls.append(note)
             await gate.wait()
             return VisionDraft.model_validate(ANSWER)
@@ -199,13 +199,13 @@ def test_timeout_frees_slot_and_retry_possible(monkeypatch):
         settings.vision_timeout = .02
         service = VisionService(settings)
 
-        async def slow(images, note):
+        async def slow(images, note, variant):
             await asyncio.sleep(1)
         monkeypatch.setattr(service, '_request', slow)
         with pytest.raises(HTTPException) as exc:
             await service.generate('user', [b'photo'], '')
         assert exc.value.status_code == 504 and not service.pending and not service.cache
-        async def fast(images, note):
+        async def fast(images, note, variant):
             return VisionDraft.model_validate(ANSWER)
         monkeypatch.setattr(service, '_request', fast)
         assert (await service.generate('user', [b'photo'], '')).status == 'ready'

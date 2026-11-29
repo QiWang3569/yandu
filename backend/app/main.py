@@ -18,7 +18,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from PIL import Image, UnidentifiedImageError
-from sqlalchemy import case, create_engine, delete, distinct, event, func, or_, select, update
+from sqlalchemy import and_, case, create_engine, delete, distinct, event, func, or_, select, update
 from sqlalchemy.orm import Session, sessionmaker
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from prometheus_fastapi_instrumentator import Instrumentator
@@ -27,10 +27,14 @@ from prometheus_client.core import GaugeMetricFamily
 
 from .config import ROOT, Settings
 from .feedback import register_feedback
+from .reminder_metrics import record_notice_open
+from .telemetry_routes import register_telemetry
 from .notification_center import register_notification_center
 from .reviews import register_reviews
 from .vision import register_vision
 from .draft_batches import register_draft_batches
+from . import draft_metrics
+from .telemetry import experiment_variant
 from .schemas import AnnouncementReadRequest
 from .chat_email import ChatEmailRunner
 from .database import prepare_database, retire_demo_data
@@ -39,6 +43,7 @@ from .matching import MatchingRunner, intent_data
 from .item_lifecycle import (OPEN_DEAL_STATES, PUBLIC_ITEM_STATES, can_manage, change_conversation,
                              item_capabilities, sync_conversations, validate_seller_status)
 from .search import execute_smart_search, keyword_filters
+from .recall_telemetry import record_selection
 from .retention import prune_chat
 from .needs import apply_wanted, backfill_wanted, sync_wanted, wanted_query
 from .models import ActionLog, Announcement, AnnouncementRead, ChatAttachment, ChatMessage, ChatReport, Conversation, EmailChallenge, Favorite, Feedback, Intent, Item, ItemDraft, LoginSession, MatchJob, Notification, PageDwellLog, PasswordAttempt, Report, SaleFeedback, Upload, User, UserBlock, VisitorEvent, Wanted, now, uid
@@ -240,7 +245,10 @@ def create_app(settings: Settings | None = None):
         from urllib.parse import urlparse
         allowed_hosts = [h for h in [urlparse(settings.origins[0]).hostname, 'app', 'localhost', '127.0.0.1'] if h]
         app.add_middleware(TrustedHostMiddleware, allowed_hosts=allowed_hosts)
-    app.add_middleware(CORSMiddleware, allow_origins=settings.origins, allow_credentials=True, allow_methods=['GET', 'POST', 'PATCH', 'DELETE'], allow_headers=['Content-Type'])
+    app.add_middleware(CORSMiddleware, allow_origins=settings.origins, allow_credentials=True,
+                       allow_methods=['GET', 'POST', 'PATCH', 'DELETE'], allow_headers=[
+                           'Content-Type', 'X-Yandu-Attempt', 'X-Yandu-Confirmation', 'X-Yandu-Generation',
+                           'X-Yandu-Sources', 'X-Yandu-Blanks', 'X-Yandu-Preserved'])
 
     Instrumentator(
         should_group_status_codes=False,
@@ -349,6 +357,8 @@ def create_app(settings: Settings | None = None):
             raise HTTPException(403, '仅管理员可执行此操作')
         return user
 
+    register_telemetry(app, get_db, require_user, require_admin)
+
     def get_item(db, item_id, user=None, lock=False):
         item = (db.scalar(select(Item).where(Item.id == item_id).with_for_update().execution_options(populate_existing=True))
                 if lock else db.get(Item, item_id))
@@ -405,6 +415,7 @@ def create_app(settings: Settings | None = None):
                 'price': draft.price_cents / 100 if draft.price_cents is not None else None,
                 'campus': draft.campus, 'condition_grade': draft.condition_grade,
                 'tags': draft.tags, 'images': draft.images, 'clarification': draft.clarification,
+                **({'text_telemetry': draft.text_telemetry} if draft.text_telemetry else {}),
                 'created_at': iso(draft.created_at), 'updated_at': iso(draft.updated_at)}
 
     def intent_out(intent, db):
@@ -1088,7 +1099,7 @@ def create_app(settings: Settings | None = None):
             raise HTTPException(404, '图片不存在或无权查看')
         return FileResponse(chat_upload_dir / name, media_type='image/jpeg', headers={'Cache-Control': 'private, no-store'})
 
-    def publish_item(data: ItemCreate, db: Session, user: User, draft_id: str | None = None):
+    def publish_item(data: ItemCreate, db: Session, user: User, request: Request, draft_id: str | None = None):
         for path in data.images:
             image = db.get(Upload, path)
             if not path.startswith('/uploads/') or not image or image.user_id != user.id:
@@ -1101,24 +1112,27 @@ def create_app(settings: Settings | None = None):
         vector = embed(data.title + ' ' + data.description + ' ' + ' '.join(data.tags), settings)
         item = Item(**values, seller_id=user.id, price_cents=int(data.price*100), embedding=vector, embedding_model=model_name(settings))
         with mutation_lock:
+            saved_context = None
             if draft_id:
                 draft = db.scalar(select(ItemDraft).where(ItemDraft.id == draft_id,
                     ItemDraft.seller_id == user.id).with_for_update())
                 if not draft:
                     raise HTTPException(404, '待发布商品不存在')
+                saved_context = draft.text_telemetry
                 db.delete(draft)
             db.add(item)
             db.flush()
             jobs = matching.enqueue_item(db, item)
             log(db, user, 'item.publish', item.id)
+            draft_metrics.published(db, user.id, draft_metrics.source_context(request.headers, saved_context), data.model_dump())
             db.commit()
         for job_id in jobs:
             matching.run_or_wake(job_id)
         return item_out(item, db, user)
 
     @app.post('/api/v1/items/', status_code=201)
-    def publish(data: ItemCreate, db: Session = Depends(get_db), user=Depends(require_user)):
-        return publish_item(data, db, user)
+    def publish(data: ItemCreate, request: Request, db: Session = Depends(get_db), user=Depends(require_user)):
+        return publish_item(data, db, user, request)
 
     @app.get('/api/v1/item-drafts/')
     def list_item_drafts(db: Session = Depends(get_db), user=Depends(require_user)):
@@ -1127,26 +1141,31 @@ def create_app(settings: Settings | None = None):
         return [draft_out(draft) for draft in drafts]
 
     @app.post('/api/v1/item-drafts/import', status_code=201)
-    def import_item_drafts(data: ItemDraftImport, db: Session = Depends(get_db), user=Depends(require_user)):
+    def import_item_drafts(data: ItemDraftImport, request: Request, db: Session = Depends(get_db), user=Depends(require_user)):
         lines = [line.strip() for line in data.text.splitlines() if line.strip()]
         if not 1 <= len(lines) <= 10:
             raise HTTPException(422, '每次可导入 1–10 件商品，每行一件')
         for index, line in enumerate(lines, 1):
             if not 5 <= len(line) <= 3000:
                 raise HTTPException(422, f'第 {index} 件商品需要 5–3000 字')
+        attempts = draft_metrics.batch_attempts(db, user.id, request.headers,
+                                                experiment_variant(settings, 'item_parse', user.id), len(lines))
         db.commit()  # Do not keep a database transaction open during model calls.
-        parsed = [parse_natural_language(line, settings, kind='item') for line in lines]
+        parsed = [parse_item(line, settings, variant='B') if variant == 'B'
+                  else parse_natural_language(line, settings, kind='item')
+                  for line, (_, variant) in zip(lines, attempts)]
         with mutation_lock:
             db.scalar(select(User).where(User.id == user.id).with_for_update())
             count = db.scalar(select(func.count()).select_from(ItemDraft).where(ItemDraft.seller_id == user.id))
             if count + len(lines) > 50:
                 raise HTTPException(409, '待发布商品最多保存 50 件，请先发布或删除部分草稿')
             drafts = []
-            for line, fields in zip(lines, parsed):
+            for line, fields, (attempt, variant) in zip(lines, parsed, attempts):
                 draft = ItemDraft(seller_id=user.id, raw=line, title=fields.title,
                                   description=fields.description, category=fields.category,
                                   price_cents=int(fields.price * 100) if fields.price is not None else None,
-                                  campus=fields.campus, condition_grade=fields.condition_grade,
+                                  campus=fields.campus or '', condition_grade=fields.condition_grade or '',
+                                  text_telemetry=draft_metrics.batch_context(db, user.id, attempt, variant, fields),
                                   tags=fields.tags, images=[], clarification=fields.clarification)
                 db.add(draft)
                 drafts.append(draft)
@@ -1163,10 +1182,11 @@ def create_app(settings: Settings | None = None):
         return draft
 
     @app.patch('/api/v1/item-drafts/{draft_id}')
-    def update_item_draft(draft_id: str, data: ItemDraftUpdate,
+    def update_item_draft(draft_id: str, data: ItemDraftUpdate, request: Request,
                           db: Session = Depends(get_db), user=Depends(require_user)):
         with mutation_lock:
             draft = owned_item_draft(db, draft_id, user, lock=True)
+            draft.text_telemetry = draft_metrics.source_context(request.headers, draft.text_telemetry)
             values = data.model_dump(exclude_unset=True, exclude={'price'})
             if any(values.get(key) is None for key in ('raw', 'campus', 'condition_grade', 'tags', 'images') if key in values):
                 raise HTTPException(422, '原始描述、校区、成色、标签和照片不能设为空')
@@ -1190,9 +1210,9 @@ def create_app(settings: Settings | None = None):
         return Response(status_code=204)
 
     @app.post('/api/v1/item-drafts/{draft_id}/publish', status_code=201)
-    def publish_item_draft(draft_id: str, data: ItemCreate,
+    def publish_item_draft(draft_id: str, data: ItemCreate, request: Request,
                            db: Session = Depends(get_db), user=Depends(require_user)):
-        return publish_item(data, db, user, draft_id)
+        return publish_item(data, db, user, request, draft_id)
 
     @app.patch('/api/v1/items/{item_id}')
     def edit_item(item_id: str, data: ItemUpdate, db: Session = Depends(get_db), user=Depends(require_user)):
@@ -1373,21 +1393,43 @@ def create_app(settings: Settings | None = None):
         db.commit()
         return {'draft': f'你好，请问「{item.title}」还在吗？我在{user.campus}，希望确认一下商品状况和方便的当面交易时间。{extra}谢谢！', 'sent': False}
 
-    @app.post('/api/v1/intents/parse')
-    def parse(data: QueryIn, db: Session = Depends(get_db), user=Depends(require_user)):
+    def parse_for_confirmation(raw, entry, request, db, user):
+        variant = experiment_variant(settings, 'intent_parse', user.id) if settings.ai_mode == 'remote' else 'A'
+        mode = settings.ai_mode
+        def parser(query, runtime):
+            nonlocal mode
+            try:
+                return parse_intent(query, runtime, variant='B') if variant == 'B' else parse_intent(query, runtime)
+            except HTTPException:
+                mode = 'local_fallback'
+                raise
         db.commit()
-        return {
-            'parsed': parse_natural_language(data.raw_query, settings, kind='intent', fallback=False, parser=parse_intent),
-            'mode': settings.ai_mode,
-        }
+        parsed = parse_natural_language(raw, settings, kind=entry, fallback=entry == 'wanted', parser=parser)
+        response = {'parsed': parsed, 'mode': settings.ai_mode}
+        if request.headers.get('x-yandu-confirmation') == '1':
+            response['generation'] = draft_metrics.issue(db, user.id, 'intent_parse', variant, parsed, entry, mode=mode)
+            db.commit()
+        return response
+
+    @app.post('/api/v1/intents/parse')
+    def parse(data: QueryIn, request: Request, db: Session = Depends(get_db), user=Depends(require_user)):
+        return parse_for_confirmation(data.raw_query, 'intent', request, db, user)
 
     @app.post('/api/v1/items/parse')
-    def parse_item_fields(data: ItemParseRequest, db: Session = Depends(get_db), user=Depends(require_user)):
+    def parse_item_fields(data: ItemParseRequest, request: Request, db: Session = Depends(get_db), user=Depends(require_user)):
+        variant = experiment_variant(settings, 'item_parse', user.id)
+        attempt, variant = draft_metrics.begin_item(db, user.id, request.headers, variant)
         db.commit()
-        return {'parsed': parse_natural_language(data.raw, settings, kind='item'), 'mode': settings.ai_mode}
+        parsed = parse_item(data.raw, settings, variant='B') if variant == 'B' else parse_natural_language(data.raw, settings, kind='item')
+        response = {'parsed': parsed, 'mode': settings.ai_mode}
+        if attempt:
+            response['generation'] = draft_metrics.issue(db, user.id, 'item_parse', variant, parsed, 'item', attempt)
+            response['variant'] = variant
+            db.commit()
+        return response
 
     @app.post('/api/v1/intents/', status_code=201)
-    def add_intent(data: IntentCreate, db: Session = Depends(get_db), user=Depends(require_user)):
+    def add_intent(data: IntentCreate, request: Request, db: Session = Depends(get_db), user=Depends(require_user)):
         if not data.parsed.keywords:
             raise HTTPException(422, '请至少填写一个具体的物品关键词')
         db.commit()
@@ -1403,6 +1445,7 @@ def create_app(settings: Settings | None = None):
             db.flush()
             job_id = matching.enqueue(db, 'intent', intent.id)
             log(db, user, 'intent.create', intent.id)
+            draft_metrics.confirm(db, user.id, request.headers, 'intent', {**data.parsed.model_dump(), 'budget': data.parsed.max_price})
             db.commit()
         matching.run_or_wake(job_id)
         matches = db.scalars(select(Item).join(Notification, Notification.item_id == Item.id).where(Notification.intent_id == intent.id, Notification.verdict != 'NO_MATCH')).all()
@@ -1415,7 +1458,7 @@ def create_app(settings: Settings | None = None):
         return matching.enqueue(db, 'intent', intent.id) if intent.status == 'ACTIVE' else None
 
     @app.patch('/api/v1/intents/{intent_id}/details')
-    def edit_intent(intent_id: str, data: IntentCreate, db: Session = Depends(get_db), user=Depends(require_user)):
+    def edit_intent(intent_id: str, data: IntentCreate, request: Request, db: Session = Depends(get_db), user=Depends(require_user)):
         if not data.parsed.keywords:
             raise HTTPException(422, '请至少填写一个具体的物品关键词')
         current = owned_intent(db, intent_id, user)
@@ -1427,15 +1470,19 @@ def create_app(settings: Settings | None = None):
             intent = owned_intent(db, intent_id, user)
             if intent.status == 'COMPLETED':
                 raise HTTPException(409, '已结束的需求不能编辑')
+            previous_conditions = intent_data(intent)
             parsed = data.parsed
             intent.raw_query, intent.category, intent.campus = data.raw_query, parsed.category, parsed.campus
             intent.max_price_cents = int(parsed.max_price * 100) if parsed.max_price is not None else None
             intent.keywords, intent.excluded_keywords, intent.preferences = parsed.keywords, parsed.excluded_keywords, parsed.preferences
             intent.condition_grade = parsed.condition_grade
             intent.embedding, intent.embedding_model = vector, model_name(settings)
+            if previous_conditions != intent_data(intent):
+                intent.condition_version = uid()
             sync_wanted(db, intent, details=True)
             job_id = refresh_intent_matches(db, intent)
             log(db, user, 'intent.edit', intent.id)
+            draft_metrics.confirm(db, user.id, request.headers, 'intent', {**data.parsed.model_dump(), 'budget': data.parsed.max_price})
             db.commit()
         if job_id:
             matching.run_or_wake(job_id)
@@ -1453,10 +1500,16 @@ def create_app(settings: Settings | None = None):
             if intent.status == 'COMPLETED':
                 raise HTTPException(409, '该代蹲任务已经结束')
             if data.item_id:
-                notice = db.scalar(select(Notification).where(Notification.intent_id == intent_id,
-                                   Notification.item_id == data.item_id))
-                if not notice:
-                    raise HTTPException(422, '只能选择此任务曾匹配的商品')
+                if data.source == 'catalog':
+                    item = get_item(db, data.item_id, user)
+                    if item.seller_id == user.id:
+                        raise HTTPException(422, '不能选择自己发布的商品')
+                else:
+                    notice = db.scalar(select(Notification).where(Notification.intent_id == intent_id,
+                                       Notification.item_id == data.item_id))
+                    if not notice:
+                        raise HTTPException(422, '请选择此任务的提醒，或从商品详情关联')
+                record_selection(db, intent, data.item_id, data.source)
             intent.status = 'COMPLETED'
             intent.completed_item_id = data.item_id
             sync_wanted(db, intent)
@@ -1504,6 +1557,8 @@ def create_app(settings: Settings | None = None):
     def end_intent(intent_id: str, db: Session = Depends(get_db), user=Depends(require_user)):
         with mutation_lock:
             intent = owned_intent(db, intent_id, user)
+            if intent.status == 'COMPLETED':
+                return {'ok': True}
             intent.status = 'COMPLETED'
             sync_wanted(db, intent)
             log(db, user, 'intent.complete', intent.id)
@@ -1534,10 +1589,13 @@ def create_app(settings: Settings | None = None):
         return result
 
     @app.patch('/api/v1/notifications/{notification_id}/read')
-    def read_notice(notification_id: str, db: Session = Depends(get_db), user=Depends(require_user)):
+    @app.patch('/api/v1/notifications/{notification_id}/open')
+    def read_notice(notification_id: str, request: Request, db: Session = Depends(get_db), user=Depends(require_user)):
         notice = db.get(Notification, notification_id)
         if not notice or notice.buyer_id != user.id:
             raise HTTPException(404, '通知不存在')
+        if request.url.path.endswith('/open'):
+            record_notice_open(db, notice)
         notice.is_read = True
         db.commit()
         return {'ok': True}
@@ -1584,14 +1642,11 @@ def create_app(settings: Settings | None = None):
         return [wanted_out(w, db, user) for w in rows]
 
     @app.post('/api/v1/wanted/parse')
-    def parse_wanted_fields(data: WantedParseRequest, db: Session = Depends(get_db), user=Depends(require_user)):
-        return {
-            'parsed': parse_natural_language(data.raw, settings, kind='wanted', parser=parse_intent),
-            'mode': settings.ai_mode,
-        }
+    def parse_wanted_fields(data: WantedParseRequest, request: Request, db: Session = Depends(get_db), user=Depends(require_user)):
+        return parse_for_confirmation(data.raw, 'wanted', request, db, user)
 
     @app.post('/api/v1/wanted/', status_code=201)
-    def wanted_create(data: WantedCreate, db: Session = Depends(get_db), user=Depends(require_user)):
+    def wanted_create(data: WantedCreate, request: Request, db: Session = Depends(get_db), user=Depends(require_user)):
         with mutation_lock:
             db.scalar(select(User).where(User.id == user.id).with_for_update())
             intent = owned_intent(db, data.intent_id, user) if data.intent_id else None
@@ -1610,15 +1665,18 @@ def create_app(settings: Settings | None = None):
                 intent = ensure_wanted_intent(db, wanted)
             db.flush()
             changed = previous_conditions is not None and previous_conditions != intent_data(intent)
+            if changed:
+                intent.condition_version = uid()
             job_id = refresh_intent_matches(db, intent) if changed else matching.enqueue(db, 'intent', intent.id) if intent.status == 'ACTIVE' else None
             log(db, user, 'wanted.create', wanted.id)
+            draft_metrics.confirm(db, user.id, request.headers, 'wanted', data.model_dump())
             db.commit()
         if job_id:
             matching.run_or_wake(job_id)
         return wanted_out(wanted, db, user)
 
     @app.patch('/api/v1/wanted/{wanted_id}')
-    def wanted_edit(wanted_id: str, data: WantedUpdate, db: Session = Depends(get_db), user=Depends(require_user)):
+    def wanted_edit(wanted_id: str, data: WantedUpdate, request: Request, db: Session = Depends(get_db), user=Depends(require_user)):
         with mutation_lock:
             wanted = owned_wanted(db, wanted_id, user)
             if wanted.status not in {'ACTIVE', 'PAUSED'}:
@@ -1635,9 +1693,15 @@ def create_app(settings: Settings | None = None):
             if len(wanted_query(wanted)) > 2500:
                 raise HTTPException(422, '求购标题与描述合计不能超过 2500 字')
             intent = ensure_wanted_intent(db, wanted)
+            previous_conditions = intent_data(intent)
             apply_wanted(wanted, intent, settings, preserve_conditions=not text_changed)
+            if previous_conditions != intent_data(intent):
+                intent.condition_version = uid()
             job_id = refresh_intent_matches(db, intent)
             log(db, user, 'wanted.edit', wanted.id)
+            draft_metrics.confirm(db, user.id, request.headers, 'wanted', {
+                'budget': wanted.budget_cents / 100 if wanted.budget_cents is not None else None,
+                'campus': wanted.campus, 'category': wanted.category})
             db.commit()
         if job_id:
             matching.run_or_wake(job_id)
@@ -1676,6 +1740,8 @@ def create_app(settings: Settings | None = None):
     def wanted_close(wanted_id: str, db: Session = Depends(get_db), user=Depends(require_user)):
         with mutation_lock:
             wanted = owned_wanted(db, wanted_id, user)
+            if wanted.status == 'COMPLETED':
+                return {'ok': True}
             wanted.status = 'COMPLETED'
             intent = ensure_wanted_intent(db, wanted)
             intent.status = 'COMPLETED'
@@ -1970,16 +2036,15 @@ def create_app(settings: Settings | None = None):
             for r in cat_stats
         ]
 
-        sold_convs = db.execute(
-            select(Item.created_at, Conversation.last_message_at)
+        confirmed_deals = db.execute(
+            select(Item.created_at, func.min(ActionLog.created_at))
             .join(Conversation, Conversation.item_id == Item.id)
-            .where(Item.status == 'SOLD', Conversation.deal_status.in_(['SOLD', 'CONFIRMED']))
+            .join(ActionLog, and_(ActionLog.target_id == Conversation.id, ActionLog.action == 'deal.confirm'))
+            .where(Conversation.deal_status == 'CONFIRMED', ActionLog.created_at >= Item.created_at)
+            .group_by(Item.id, Item.created_at)
         ).all()
-        if sold_convs:
-            diffs = [(c_end - i_start).total_seconds() for i_start, c_end in sold_convs if c_end >= i_start]
-            avg_days = round((sum(diffs) / len(diffs)) / 86400, 1) if diffs else 1.5
-        else:
-            avg_days = 2.0
+        diffs = [(confirmed - listed).total_seconds() for listed, confirmed in confirmed_deals]
+        avg_days = round(sum(diffs) / len(diffs) / 86400, 1) if diffs else None
 
         # 1. 72h 初次咨询率 (72h First Inquiry Rate) & 平均初次咨询用时
         thirty_days_ago = now() - timedelta(days=30)

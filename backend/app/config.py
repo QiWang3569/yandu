@@ -17,6 +17,8 @@ class Settings:
     demo_mode: bool = field(default_factory=lambda: os.getenv('DEMO_MODE', 'true').lower() == 'true')
     session_cookie_secure: bool = field(default_factory=lambda: os.getenv('SESSION_COOKIE_SECURE', 'false').lower() == 'true')
     ai_mode: str = field(default_factory=lambda: os.getenv('AI_MODE', 'local'))
+    ai_experiments: str = field(default_factory=lambda: os.getenv('AI_EXPERIMENTS', ''))
+    recall_shadow_enabled: bool = field(default_factory=lambda: os.getenv('RECALL_VECTOR_SHADOW', 'false').lower() == 'true')
     embedding_mode: str | None = field(default_factory=lambda: os.getenv('EMBEDDING_MODE'))
     model_timeout: float = field(default_factory=lambda: float(os.getenv('MODEL_TIMEOUT_SECONDS', '20')))
     match_attempts: int = field(default_factory=lambda: int(os.getenv('MATCH_MAX_ATTEMPTS', '3')))
@@ -64,7 +66,9 @@ class Settings:
         if self.ai_mode not in {'local', 'remote'}:
             raise ValueError('AI_MODE must be local or remote')
         if self.embedding_mode is None:
-            self.embedding_mode = 'remote' if self.ai_mode == 'remote' and self.embedding_key else 'local'
+            # A shadow-only key must not switch the buyer-facing retriever to a new model.
+            remote_serving = self.ai_mode == 'remote' and self.embedding_key and not self.recall_shadow_enabled
+            self.embedding_mode = 'remote' if remote_serving else 'local'
         if self.embedding_mode not in {'local', 'remote'}:
             raise ValueError('EMBEDDING_MODE must be local or remote')
         if self.model_thinking not in {None, 'enabled', 'disabled'}:
