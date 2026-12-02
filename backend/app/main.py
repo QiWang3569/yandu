@@ -103,11 +103,12 @@ class ActiveUsersCollector:
         gauge_total_users = GaugeMetricFamily('yandu_total_registered_users', 'Total registered users in DB', labels=['campus'])
         gauge_registrations = GaugeMetricFamily('yandu_user_registrations_total', 'Total user registrations in DB', labels=['campus'])
         gauge_funnel = GaugeMetricFamily('yandu_visitor_funnel_events_total', 'Visitor progression events total', labels=['stage'])
-        gauge_anon_uv = GaugeMetricFamily('yandu_anonymous_uv_rolling_1h', 'Estimated unique anonymous visitors in the last 1 hour', labels=[])
+        gauge_anon_uv = GaugeMetricFamily('yandu_anonymous_uv_rolling_15m', 'Estimated unique anonymous visitors in the last 15 minutes', labels=[])
+        legacy_anon_uv = GaugeMetricFamily('yandu_anonymous_uv_rolling_1h', 'Deprecated alias for yandu_anonymous_uv_rolling_15m (15-minute window)', labels=[])
         gauge_first_inquiry = GaugeMetricFamily('yandu_first_inquiry_rate_72h_pct', 'Percentage of recent items receiving inquiry in 72h', labels=[])
         gauge_zombie = GaugeMetricFamily('yandu_zombie_listing_rate_pct', 'Percentage of active items >14d with 0 inquiries', labels=[])
         gauge_dwell = GaugeMetricFamily('yandu_page_dwell_seconds_total', 'Total dwell time in seconds per page', labels=['page'])
-        gauge_gmv = GaugeMetricFamily('yandu_total_gmv_yuan', 'Total GMV in RMB for sold items', labels=[])
+        gauge_gmv = GaugeMetricFamily('yandu_total_gmv_yuan', 'Sum of listed prices in CNY for items currently marked sold', labels=[])
 
         first_inquiry_pct = 0.0
         zombie_pct = 0.0
@@ -167,7 +168,9 @@ class ActiveUsersCollector:
 
         gauge_users.add_metric([], float(users_count))
         gauge_sessions.add_metric([], float(sessions_count))
-        gauge_anon_uv.add_metric([], float(self.tracker.get_rolling_uv()))
+        anonymous_visitors = float(self.tracker.get_rolling_uv())
+        gauge_anon_uv.add_metric([], anonymous_visitors)
+        legacy_anon_uv.add_metric([], anonymous_visitors)
         gauge_first_inquiry.add_metric([], float(first_inquiry_pct))
         gauge_zombie.add_metric([], float(zombie_pct))
         gauge_gmv.add_metric([], float(total_gmv_yuan))
@@ -180,6 +183,7 @@ class ActiveUsersCollector:
         yield gauge_registrations
         yield gauge_funnel
         yield gauge_anon_uv
+        yield legacy_anon_uv
         yield gauge_first_inquiry
         yield gauge_zombie
         yield gauge_gmv

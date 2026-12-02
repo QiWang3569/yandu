@@ -228,6 +228,7 @@ data/                   数据库、图片、日志（不提交）
 
 ## 文档索引
 
+- [项目数据及质量核对](docs/DATA_QUALITY.md)（数据清单、字段字典、输入校验、漂移及备份恢复）
 - [需求与实现记录](docs/IMPLEMENTATION.md)
 - [公开部署说明](docs/DEPLOYMENT.md) / [当前部署记录](docs/DEPLOYMENT_CURRENT.md)
 - [PostgreSQL 接入与迁移](docs/POSTGRESQL.md)

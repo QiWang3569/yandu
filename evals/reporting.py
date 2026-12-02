@@ -12,6 +12,8 @@ from datetime import datetime, timedelta, timezone
 from collections import Counter, defaultdict
 from pathlib import Path
 
+from .common import read_json, read_records
+
 
 VERDICTS = ("MATCH", "NO_MATCH", "UNCERTAIN")
 TASKS = {"intent_parse", "wanted_parse", "item_parse", "candidate_review", "vision_draft", "smart_search"}
@@ -413,8 +415,8 @@ def write_reports(output_dir, records, manifest, policy):
 
 def _read_run(directory):
     directory = Path(directory)
-    manifest = json.loads((directory / "manifest.json").read_text(encoding="utf-8-sig"))
-    rows = [json.loads(line) for line in (directory / "records.jsonl").read_text(encoding="utf-8-sig").splitlines() if line.strip()]
+    manifest = read_json(directory / "manifest.json")
+    rows = read_records(directory / "records.jsonl")
     return manifest, rows
 
 

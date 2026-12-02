@@ -23,6 +23,10 @@ import {
   Filter,
 } from 'lucide-react';
 
+function formatYuan(amount: number | undefined) {
+  return amount == null ? '—' : amount.toLocaleString('zh-CN', { style: 'currency', currency: 'CNY' });
+}
+
 interface GrowthTrend {
   date: string;
   new_users: number;
@@ -173,6 +177,7 @@ export function AdminMetrics({
   const total30dNew = trend.reduce((sum, d) => sum + d.new_users, 0);
 
   const liq = businessData?.liquidity;
+  const realtime = businessData?.realtime;
   const ai = businessData?.ai_attribution;
   const fric = businessData?.friction;
   const dwell = businessData?.dwell_insights;
@@ -260,8 +265,8 @@ export function AdminMetrics({
                 <Banknote size={20} />
               </div>
               <div>
-                <h3 style={sectionTitleStyle}>1. 交易金额与市场流动性 (Transaction & Liquidity)</h3>
-                <span style={sectionSubStyle}>追踪全站成交流水、挂牌去化速度与各品类吸金能力</span>
+                <h3 style={sectionTitleStyle}>1. 挂牌金额与市场流动性</h3>
+                <span style={sectionSubStyle}>金额按当前标为已售的商品挂牌价统计</span>
               </div>
             </div>
             <span style={badgeStyle}>核心商业指标</span>
@@ -270,21 +275,21 @@ export function AdminMetrics({
           {/* 交易 KPI 指标小卡列 */}
           <div style={kpiGridStyle}>
             <div style={{ ...cardStyle, borderLeft: '3px solid #b87d3b' }}>
-              <span style={cardLabelStyle}>全站成交总额 (GMV)</span>
+              <span style={cardLabelStyle}>已售商品挂牌总额</span>
               <div style={{ fontSize: '24px', fontWeight: 700, color: '#8c5318' }}>
-                ¥{(liq?.total_gmv_yuan ?? 0).toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                {formatYuan(liq?.total_gmv_yuan)}
               </div>
               <span style={cardSubStyle}>
-                近 30 天成交 ¥{(liq?.recent_30d_gmv_yuan ?? 0).toLocaleString()}
+                其中近 30 天上架 {formatYuan(liq?.recent_30d_gmv_yuan)}
               </span>
             </div>
 
             <div style={cardStyle}>
-              <span style={cardLabelStyle}>平均成交客单价 (AOV)</span>
+              <span style={cardLabelStyle}>已售商品平均挂牌价</span>
               <div style={{ fontSize: '24px', fontWeight: 700, color: '#253d29' }}>
-                ¥{liq?.avg_order_value_yuan ?? 0}
+                {liq?.sold_items === 0 ? '暂无已售商品' : formatYuan(liq?.avg_order_value_yuan)}
               </div>
-              <span style={cardSubStyle}>每单成交平均金额</span>
+              <span style={cardSubStyle}>已售商品挂牌总额 ÷ 已售件数</span>
             </div>
 
             <div style={cardStyle}>
@@ -316,10 +321,10 @@ export function AdminMetrics({
             </div>
           </div>
 
-          {/* 各品类去化与成交金额排行看板 */}
+          {/* 各品类挂牌金额及售出率 */}
           <div style={panelStyle}>
             <div style={{ fontSize: '14px', fontWeight: 600, color: '#253d29', marginBottom: '14px' }}>
-              各品类去化速度与成交金额排行 (Sell-Through & GMV by Category)
+              各品类已售挂牌总额与售出率
             </div>
             <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
               {liq?.categories.map((c) => (
@@ -327,7 +332,7 @@ export function AdminMetrics({
                   <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '13px' }}>
                     <span style={{ color: '#253d29', fontWeight: 600 }}>{c.category}</span>
                     <span style={{ color: '#556858' }}>
-                      成交额: <strong style={{ color: '#8c5318' }}>¥{(c.gmv_yuan ?? 0).toLocaleString('zh-CN', { minimumFractionDigits: 0 })}</strong> · 近 7 天动销: <strong>{c.rate_7d_pct ?? 0}%</strong> (售 {c.sold_7d ?? 0}/新 {c.total_7d ?? 0}) · 全周期去化: <strong>{c.rate_pct}%</strong>
+                      已售挂牌总额 <strong style={{ color: '#8c5318' }}>{formatYuan(c.gmv_yuan)}</strong> · 近 7 天上架商品售出率 <strong>{c.rate_7d_pct ?? 0}%</strong>（{c.sold_7d ?? 0}/{c.total_7d ?? 0} 件） · 全部商品售出率 <strong>{c.rate_pct}%</strong>
                     </span>
                   </div>
                   <div style={barBgStyle}>
@@ -360,7 +365,7 @@ export function AdminMetrics({
               </div>
               <div>
                 <h3 style={sectionTitleStyle}>2. 用户规模与访客转化漏斗 (Users & Visitor Funnel)</h3>
-                <span style={sectionSubStyle}>监控实时在线驻留、注册走势与免登录访客拦截流失</span>
+                <span style={sectionSubStyle}>查看有效登录会话、匿名访问和注册趋势</span>
               </div>
             </div>
             <span style={{ ...badgeStyle, backgroundColor: '#eaf4eb', color: '#235e29' }}>流量与留存</span>
@@ -369,12 +374,12 @@ export function AdminMetrics({
           {/* 用户与访客 KPI 指标小卡列 */}
           <div style={kpiGridStyle}>
             <div style={{ ...cardStyle, borderLeft: '3px solid #2e7d32' }}>
-              <span style={cardLabelStyle}>当前实时在线</span>
+              <span style={cardLabelStyle}>有有效登录会话的账号</span>
               <div style={{ fontSize: '24px', fontWeight: 700, color: '#1b5e20' }}>
-                {businessData?.realtime?.total_online_presence ?? 1} 人
+                {realtime?.active_online_users ?? '—'}
               </div>
               <span style={cardSubStyle}>
-                已登录 {businessData?.realtime?.active_online_users ?? 1} · 访客 {businessData?.realtime?.rolling_anon_uv ?? 0}
+                近 15 分钟匿名访客标识数 {realtime?.rolling_anon_uv ?? '—'}
               </span>
             </div>
 
