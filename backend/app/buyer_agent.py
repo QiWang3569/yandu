@@ -7,6 +7,7 @@ import httpx
 from pydantic import Field
 
 from .config import Settings
+from .observability import collect_provider_usage, model_operation
 from .schemas import StrictModel
 
 REVIEW_PROMPT_VERSION = 'review-1'
@@ -79,6 +80,7 @@ def chat_json(system: str, payload, settings: Settings, max_tokens=2500, observe
                                    {'role': 'user', 'content': json.dumps(payload, ensure_ascii=False)}]})
             response.raise_for_status()
             body = response.json()
+            collect_provider_usage(body)
             notify(observer, {'node': 'chat', 'model': settings.deepseek_model,
                               'elapsed_ms': (time.monotonic() - started) * 1000,
                               'usage': body.get('usage') if isinstance(body, dict) else None})
@@ -94,7 +96,8 @@ def chat_json(system: str, payload, settings: Settings, max_tokens=2500, observe
         raise ModelUnavailable('model_unavailable') from None
 
 
-def review_candidates(intent: dict, items: list[dict], settings: Settings, observer=None) -> list[Assessment]:
+def review_candidates(intent: dict, items: list[dict], settings: Settings, *,
+                      variant='A', observer=None) -> list[Assessment]:
     if not items:
         return []
     system = (
@@ -115,21 +118,26 @@ def review_candidates(intent: dict, items: list[dict], settings: Settings, obser
         '"evidence":[{"criterion":"静音","quote":"静音无线鼠标"}],'
         '"questions":["是否包含接收器？"]}]}。'
     )
-    response = chat_json(system, {'intent': intent, 'items': items}, settings, max_tokens=5000, observer=observer)
-    try:
-        if set(response) != {'assessments'} or not isinstance(response['assessments'], list):
-            raise ValueError('Invalid batch')
-        by_id = {i['id']: i for i in items}
-        results = []
-        seen = set()
-        for value in response['assessments']:
-            item_id = value['item_id']
-            if item_id not in by_id or item_id in seen:
-                raise ValueError('Unknown or duplicate candidate')
-            results.append(Assessment.checked(value, by_id[item_id], intent))
-            seen.add(item_id)
-        if seen != set(by_id):
-            raise ValueError('Missing candidate')
-        return results
-    except (ValueError, KeyError, TypeError):
-        raise ModelUnavailable('invalid_assessment') from None
+    if variant == 'B':
+        system += ('逐条核对必需项与排除项。例：买家要求蓝牙且不要接收器，商品只写“无线”时判 UNCERTAIN，'
+                   '问清连接方式；商品明确写“仅支持接收器”时判 NO_MATCH。偏好颜色没写不影响硬条件。')
+    with model_operation('candidate_review'):
+        response = chat_json(system, {'intent': intent, 'items': items}, settings, max_tokens=5000,
+                             **({'observer': observer} if observer is not None else {}))
+        try:
+            if set(response) != {'assessments'} or not isinstance(response['assessments'], list):
+                raise ValueError('Invalid batch')
+            by_id = {i['id']: i for i in items}
+            results = []
+            seen = set()
+            for value in response['assessments']:
+                item_id = value['item_id']
+                if item_id not in by_id or item_id in seen:
+                    raise ValueError('Unknown or duplicate candidate')
+                results.append(Assessment.checked(value, by_id[item_id], intent))
+                seen.add(item_id)
+            if seen != set(by_id):
+                raise ValueError('Missing candidate')
+            return results
+        except (ValueError, KeyError, TypeError):
+            raise ModelUnavailable('invalid_assessment') from None

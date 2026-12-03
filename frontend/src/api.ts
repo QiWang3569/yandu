@@ -35,6 +35,7 @@ export type Item = {
   can_duplicate?: boolean;
 };
 export type ItemDraft = {
+  text_telemetry?: { attempt: string; sources: Record<string, string>; blanks: Record<string, string> };
   id: string;
   raw: string;
   title: string | null;
@@ -110,8 +111,8 @@ export type ParsedItem = {
   description: string | null;
   category: string | null;
   price: number | null;
-  campus: string;
-  condition_grade: string;
+  campus: string | null;
+  condition_grade: string | null;
   tags: string[];
   clarification: string | null;
 };
@@ -253,17 +254,19 @@ export async function api<T>(
   method = "GET",
   data?: unknown,
   signal?: AbortSignal,
+  extraHeaders?: Record<string, string>,
 ): Promise<T> {
   const requestAuthRevision = authRevision;
   const response = await fetch("/api/v1" + path, {
     method,
     signal,
     credentials: "include",
+    headers: extraHeaders,
     ...(data instanceof FormData
       ? { body: data }
       : data !== undefined
         ? {
-            headers: { "Content-Type": "application/json" },
+            headers: { ...extraHeaders, "Content-Type": "application/json" },
             body: JSON.stringify(data),
           }
         : {}),

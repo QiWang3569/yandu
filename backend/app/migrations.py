@@ -29,7 +29,8 @@ def upgrade_buyer_agent(engine):
                   'bio': "VARCHAR(160) NOT NULL DEFAULT ''",
                   'avatar_color': "VARCHAR(20) NOT NULL DEFAULT 'sage'",
                   'created_at': "TIMESTAMP DEFAULT '2026-10-01 00:00:00'" if engine.dialect.name == 'sqlite' else "TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP"},
-        'buyer_intents': {'excluded_keywords': "JSON NOT NULL DEFAULT '[]'",
+        'buyer_intents': {'condition_version': "VARCHAR(36) NOT NULL DEFAULT 'initial'",
+                         'excluded_keywords': "JSON NOT NULL DEFAULT '[]'",
                          'preferences': "JSON NOT NULL DEFAULT '[]'",
                          'completed_item_id': 'VARCHAR(36)'},
         'conversations': {'deal_status': "VARCHAR(20) NOT NULL DEFAULT 'NONE'",
@@ -87,6 +88,9 @@ def upgrade_concepts(engine):
 def upgrade_marketplace(engine):
     """Remove automatic expiry and link public wanted posts to persistent searches."""
     with engine.begin() as conn:
+        draft_cols = {column['name'] for column in inspect(conn).get_columns('item_drafts')}
+        if 'text_telemetry' not in draft_cols:
+            conn.execute(text('ALTER TABLE item_drafts ADD COLUMN text_telemetry JSON'))
         for table in ('items', 'buyer_intents', 'wanted_posts'):
             columns = {column['name'] for column in inspect(conn).get_columns(table)}
             if 'expires_at' in columns:

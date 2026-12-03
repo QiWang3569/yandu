@@ -63,7 +63,7 @@ flowchart LR
 
 ### 账号与安全
 
-- 任意有效邮箱均可通过验证码注册、登录，注册时设置密码；邮箱 + 密码登录；验证邮箱后重置密码。
+- 北大邮箱验证码注册、登录，注册时设置密码；邮箱 + 密码登录；验证邮箱后重置密码。
 - 密码使用加盐 `scrypt` 摘要存储；登录限流、验证码频率限制、HttpOnly / SameSite Cookie 与来源校验。
 - 会话闲置 7 天过期、最长 30 天；前台操作续期，退出或重置密码立即撤销。
 - 演示模式提供林同学（买家）、许同学（卖家）、管理员三个本地身份，`DEMO_MODE=false` 时彻底关闭。
@@ -98,6 +98,7 @@ flowchart LR
 - 公告统一从消息铃铛查看，展开全文后标为已读并移出未读列表，历史公告可分页查看；通知计数跨标签页同步，已读与待处理分别展示。
 - 商品照片可点击放大，支持切图、缩放、拖动与手机手势。更新及验证记录见 [通知与商品图片](docs/NOTIFICATIONS_AND_GALLERY.md)。
 - 商业指标看板：用户增长、访客漏斗、GMV、动销率、停留时长与犹豫商品。
+- 管理后台的「AI 模块遥测」按版本展示六个模块的九项指标，可下载同一批库存做召回和精筛抽查。[指标口径与实验配置](docs/AI_TELEMETRY.md)
 - Prometheus 导出应用指标与自定义业务指标（活跃用户、会话、GMV、停留时长等）。
 
 ## 快速开始
@@ -232,6 +233,7 @@ data/                   数据库、图片、日志（不提交）
 - [PostgreSQL 接入与迁移](docs/POSTGRESQL.md)
 - [邮箱登录与站内聊天](docs/EMAIL_AND_CHAT.md)
 - [买家助手说明](docs/BUYER_AGENT.md)
+- [测试用例管理与模型评测](docs/MODEL_EVALUATION.md) / [模型选型报告](docs/MODEL_SELECTION_REPORT.md)
 - [站内意见反馈](docs/FEEDBACK.md)
 - [通知已读与商品图片查看](docs/NOTIFICATIONS_AND_GALLERY.md)
 - [识图辅助发布方案（调研）](docs/VISION_ASSISTED_PUBLISHING.md)

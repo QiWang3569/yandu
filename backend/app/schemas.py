@@ -208,7 +208,6 @@ class EmailCodeVerify(EmailCodeRequest):
     model_config = ConfigDict(extra='forbid', str_strip_whitespace=False)
     code: str = Field(pattern=r'^\d{8}$')
     nickname: str = Field(default='', max_length=50)
-    # Accepted for older clients; new accounts are created without a campus.
     campus: str = '不限校区'
     password: SecretStr | None = None
     intent: Literal['register', 'login', 'auto'] = 'auto'
@@ -265,6 +264,7 @@ class DealAction(StrictModel):
 
 class IntentComplete(StrictModel):
     item_id: str | None = None
+    source: Literal['notification', 'catalog'] = 'notification'
 
 
 class AnnouncementCreate(StrictModel):
@@ -305,8 +305,8 @@ class ItemDraftUpdate(StrictModel):
     images_valid = field_validator('images')(classmethod(lambda cls, v: ItemCreate.images_valid(v) if v is not None else None))
 
     category_valid = field_validator('category')(classmethod(lambda cls, v: ItemCreate.category_valid(v) if v is not None else None))
-    campus_valid = field_validator('campus')(classmethod(lambda cls, v: ItemCreate.campus_valid(v) if v is not None else None))
-    condition_valid = field_validator('condition_grade')(classmethod(lambda cls, v: ItemCreate.condition_valid(v) if v is not None else None))
+    campus_valid = field_validator('campus')(classmethod(lambda cls, v: ItemCreate.campus_valid(v) if v else v))
+    condition_valid = field_validator('condition_grade')(classmethod(lambda cls, v: ItemCreate.condition_valid(v) if v else v))
     tags_valid = field_validator('tags')(classmethod(lambda cls, v: ItemCreate.tags_valid(v) if v is not None else None))
 
 
@@ -324,6 +324,13 @@ class ParsedItem(StrictModel):
     campus_valid = field_validator('campus')(classmethod(lambda cls, v: ItemCreate.campus_valid(v)))
     condition_valid = field_validator('condition_grade')(classmethod(lambda cls, v: ItemCreate.condition_valid(v) if v else None))
     tags_valid = field_validator('tags')(classmethod(lambda cls, v: ItemCreate.tags_valid(v)))
+
+
+class ExplicitParsedItem(ParsedItem):
+    """The opt-in item treatment can leave unsupported facts for the seller."""
+    campus: str | None = None
+    condition_grade: str | None = None
+    campus_valid = field_validator('campus')(classmethod(lambda cls, v: ItemCreate.campus_valid(v) if v else None))
 
 
 class DwellReport(StrictModel):

@@ -9,10 +9,12 @@ from pydantic import Field, ValidationError, field_validator
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from . import concepts
-from .models import ActionLog, Item, ItemDraft, Upload, User
+from . import concepts, draft_metrics
+from .batch_metrics import ImportCompletion
+from .models import ActionLog, Item, ItemDraft, TelemetryEvent, Upload, User
 from .schemas import ItemCreate, ItemDraftUpdate, StrictModel
 from .services import embed, log, model_name
+from .telemetry import record_event
 
 
 class ReviewedDraft(ItemDraftUpdate):
@@ -27,6 +29,7 @@ class ReviewedDraft(ItemDraftUpdate):
 class VisionImport(StrictModel):
     request_id: UUID
     items: list[ReviewedDraft] = Field(min_length=1, max_length=10)
+    review: ImportCompletion | None = None
 
 
 class DraftVersion(StrictModel):
@@ -48,7 +51,10 @@ class PublishBatch(StrictModel):
 
 def register_draft_batches(app, get_db, require_user, settings, mutation_lock, draft_out, item_out, matching, concept_learning):
     def fingerprint(data):
-        return hashlib.sha256(data.model_dump_json(exclude={'request_id'}).encode()).hexdigest()
+        excluded = {'request_id'}
+        if isinstance(data, VisionImport) and data.review is None:
+            excluded.add('review')  # Preserve receipts created by clients without review metadata.
+        return hashlib.sha256(data.model_dump_json(exclude=excluded).encode()).hexdigest()
 
     def receipt(db, user_id, action, data):
         row = db.scalar(select(ActionLog).where(ActionLog.actor_id == user_id, ActionLog.action == action,
@@ -91,6 +97,17 @@ def register_draft_batches(app, get_db, require_user, settings, mutation_lock, d
                 rows.append(row)
             db.flush()
             save_receipt(db, user, 'item_draft.vision_import', data, [row.id for row in rows])
+            if data.review:
+                attempt = str(data.review.attempt_id)
+                generated = db.scalar(select(TelemetryEvent).where(
+                    TelemetryEvent.actor_id == user_id, TelemetryEvent.node == 'vision_batch',
+                    TelemetryEvent.event == 'generated', TelemetryEvent.attempt_id == attempt))
+                if not generated or generated.data['candidate_count'] != len(data.review.initial_cards):
+                    raise HTTPException(422, '本次核对与原始识图结果不符')
+                if data.review.saved_count < len(rows):
+                    raise HTTPException(422, '核对记录的保存数量小于本次保存件数')
+                record_event(db, user_id, 'vision_batch', 'completed', attempt, generated.variant,
+                             data.review.model_dump(exclude={'attempt_id'}))
             db.commit()
             return [draft_out(row) for row in rows]
 
@@ -151,6 +168,7 @@ def register_draft_batches(app, get_db, require_user, settings, mutation_lock, d
                 concept_learning.enqueue(db, item.id)
                 jobs.extend(matching.enqueue_item(db, item))
                 log(db, user, 'item.publish', item.id)
+                draft_metrics.published(db, user_id, row.text_telemetry, fields.model_dump())
                 published.append(item)
             save_receipt(db, user, 'item_draft.publish_batch', data, [item.id for item in published])
             db.commit()

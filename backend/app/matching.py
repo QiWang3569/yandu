@@ -12,14 +12,14 @@ from sqlalchemy.exc import IntegrityError
 
 from .buyer_agent import Assessment, Evidence, ModelUnavailable, review_candidates
 from .models import Intent, Item, MatchJob, Notification, now
-from .schemas import CONDITIONS
-from .services import embed, model_name, normalize, similarity, tokens_contain
+from .recall_telemetry import RecallRound, freeze_round, shadow_loop
+from .telemetry import experiment_variant, record_event
+from .search import item_snapshot, matches_hard_constraints, recall_candidates_for_intent
+from .services import embed, model_name, normalize, tokens_contain
 
 
 def item_data(item):
-    return {'id': item.id, 'title': item.title, 'description': item.description,
-            'tags': item.tags, 'price_cents': item.price_cents, 'campus': item.campus,
-            'condition_grade': item.condition_grade}
+    return item_snapshot(item)
 
 
 def intent_data(intent):
@@ -30,13 +30,7 @@ def intent_data(intent):
 
 
 def eligible(item, intent):
-    return (intent.status == 'ACTIVE'
-            and item.status == 'ACTIVE'
-            and item.seller_id != intent.buyer_id
-            and (not intent.category or item.category == intent.category)
-            and (intent.max_price_cents is None or item.price_cents <= intent.max_price_cents)
-            and (intent.campus == '不限校区' or item.campus in {intent.campus, '不限校区'})
-            and (not intent.condition_grade or CONDITIONS.index(item.condition_grade) <= CONDITIONS.index(intent.condition_grade)))
+    return matches_hard_constraints(item, intent)
 
 
 def local_review(intent, item):
@@ -78,19 +72,27 @@ class MatchingRunner:
         self.stop_event = threading.Event()
         self.wake_event = threading.Event()
         self.thread = None
+        self.shadow_thread = None
 
     def start(self):
         with self.factory() as db:
             db.execute(update(MatchJob).where(MatchJob.status == 'RUNNING').values(status='PENDING', available_at=now()))
+            db.execute(update(RecallRound).where(RecallRound.review_status == 'pending').values(review_status='interrupted'))
             db.commit()
         self.thread = threading.Thread(target=self._work, name='yandu-matching', daemon=True)
         self.thread.start()
+        if self.settings.recall_shadow_enabled and self.settings.embedding_key:
+            self.shadow_thread = threading.Thread(target=shadow_loop, args=(self.factory, self.settings, self.stop_event),
+                                                  name='yandu-recall-shadow', daemon=True)
+            self.shadow_thread.start()
 
     def stop(self):
         self.stop_event.set()
         self.wake_event.set()
         if self.thread:
             self.thread.join(timeout=self.settings.model_timeout + 2)
+        if self.shadow_thread:
+            self.shadow_thread.join(timeout=self.settings.model_timeout + 2)
 
     def enqueue(self, db, kind, target_id, item_id=None):
         job = MatchJob(kind=kind, target_id=target_id, item_id=item_id)
@@ -139,7 +141,7 @@ class MatchingRunner:
             for intent_id in ids:
                 if self.stop_event.is_set():
                     raise ModelUnavailable('interrupted')
-                matched.extend(self._match(intent_id, target_id if kind == 'item' else item_id))
+                matched.extend(self._match(intent_id, target_id if kind == 'item' else item_id, job_id=job_id))
             with self.lock, self.factory() as db:
                 job = db.get(MatchJob, job_id)
                 job.status, job.error_code = 'DONE', ''
@@ -155,7 +157,7 @@ class MatchingRunner:
                 db.commit()
             return []
 
-    def _match(self, intent_id, item_id=None):
+    def _match(self, intent_id, item_id=None, *, job_id=None):
         # Migrated and edited wanted posts acquire vectors in a retryable job.
         with self.factory() as db:
             intent = db.get(Intent, intent_id)
@@ -171,47 +173,53 @@ class MatchingRunner:
                     return []
                 intent.embedding, intent.embedding_model = vector, model_name(self.settings)
                 db.commit()
-        with self.factory() as db:
+        with self.lock, self.factory() as db:
+            # PostgreSQL READ COMMITTED would allow different stock in the serving and audit reads.
+            if db.get_bind().dialect.name == 'postgresql':
+                db.connection(execution_options={'isolation_level': 'REPEATABLE READ'})
             intent = db.get(Intent, intent_id)
             if not intent or intent.status != 'ACTIVE':
                 return []
             spec = intent_data(intent)
-            query = select(Item).where(Item.status == 'ACTIVE', Item.seller_id != intent.buyer_id)
-            if item_id:
-                query = query.where(Item.id == item_id)
-            if intent.category:
-                query = query.where(Item.category == intent.category)
-            if intent.max_price_cents is not None:
-                query = query.where(Item.price_cents <= intent.max_price_cents)
-            if intent.campus != '不限校区':
-                query = query.where(Item.campus.in_([intent.campus, '不限校区']))
-            if intent.condition_grade:
-                query = query.where(Item.condition_grade.in_(CONDITIONS[:CONDITIONS.index(intent.condition_grade) + 1]))
             existing = set(db.scalars(select(Notification.item_id).where(Notification.intent_id == intent_id)))
             # Exclude already assessed pairs before spending any model tokens.
-            if existing:
-                query = query.where(Item.id.not_in(existing))
-            if self.settings.embedding_mode == 'remote':
-                query = query.where(Item.embedding_model == intent.embedding_model, Item.embedding.is_not(None))
-                if db.bind.dialect.name == 'postgresql' and intent.embedding is not None:
-                    query = query.order_by(Item.embedding.op('<=>')(intent.embedding)).limit(10)
-            candidates = [(item_data(i), similarity(i, intent, self.settings)) for i in db.scalars(query)]
-            if self.settings.ai_mode == 'local' or self.settings.embedding_mode == 'remote':
-                candidates = [(i, s) for i, s in candidates if s >= self.settings.threshold]
-            candidates.sort(key=lambda pair: (-pair[1], pair[0]['price_cents'], pair[0]['id']))
-            candidates = candidates[:10]
+            candidates = recall_candidates_for_intent(
+                db, intent, self.settings, item_id=item_id, exclude_item_ids=existing, limit=10
+            )
+            batch = freeze_round(db, intent, spec, self.settings, item_id, existing, candidates, limit=10)
+            review_variant = (experiment_variant(self.settings, 'candidate_review', intent_id)
+                              if self.settings.ai_mode == 'remote' else 'local')
+            batch.job_id = job_id
+            batch.review_variant = review_variant
+            db.add(batch)
+            db.flush()
+            batch_id = batch.id
+            db.commit()
         # All provider work happens after the read session has closed.
-        if self.settings.ai_mode == 'remote':
-            reviews = review_candidates(spec, [i for i, _ in candidates], self.settings)
-        else:
-            reviews = [local_review(spec, i) for i, _ in candidates]
+        try:
+            if self.settings.ai_mode == 'remote':
+                inputs = [i for i, _ in candidates]
+                reviews = (review_candidates(spec, inputs, self.settings, variant='B') if review_variant == 'B'
+                           else review_candidates(spec, inputs, self.settings))
+            else:
+                reviews = [local_review(spec, i) for i, _ in candidates]
+        except Exception:
+            with self.lock, self.factory.begin() as db:
+                db.get(RecallRound, batch_id).review_status = 'failed'
+            raise
         snapshots = {i['id']: i for i, _ in candidates}
         scores = {i['id']: score for i, score in candidates}
         result = []
         with self.lock, self.factory() as db:
             intent = db.scalar(select(Intent).where(Intent.id == intent_id).with_for_update())
-            if not intent or intent_data(intent) != spec:
+            batch = db.get(RecallRound, batch_id)
+            if not intent or intent.status != 'ACTIVE' or intent.condition_version != batch.condition_version or intent_data(intent) != spec:
+                batch.review_status = 'superseded'
+                db.commit()
                 return []
+            batch.review_status = 'done'
+            batch.completed_at = now()
+            batch.review_verdicts = {review.item_id: review.verdict for review in reviews}
             for review in reviews:
                 if review.verdict == 'NO_MATCH':
                     continue
@@ -229,11 +237,15 @@ class MatchingRunner:
                     reasons.append('偏好仅供参考，不作为硬性门槛')
                 try:
                     with db.begin_nested():
-                        db.add(Notification(buyer_id=intent.buyer_id, intent_id=intent.id, item_id=item.id,
+                        notice = Notification(buyer_id=intent.buyer_id, intent_id=intent.id, item_id=item.id,
                                             score=round(scores[item.id], 4), reason=' · '.join(reasons),
                                             verdict=review.verdict, questions=review.questions,
-                                            evidence=[e.model_dump() for e in review.evidence], review_mode=self.settings.ai_mode))
+                                            evidence=[e.model_dump() for e in review.evidence], review_mode=self.settings.ai_mode)
+                        db.add(notice)
                         db.flush()
+                        record_event(db, notice.buyer_id, 'candidate_review', 'delivered', notice.id,
+                                     review_variant, {'item_id': item.id, 'intent_id': intent.id},
+                                     created_at=notice.created_at)
                 except IntegrityError:
                     pass
                 result.append(item.id)

@@ -10,15 +10,18 @@ import time
 import warnings
 from collections import OrderedDict
 from typing import Annotated, Literal
+from uuid import UUID
 
 import httpx
-from fastapi import Depends, HTTPException
+from fastapi import Depends, HTTPException, Response
 from PIL import Image
 from pydantic import Field, ValidationError, field_validator, model_validator
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from .models import Upload, User
+from .models import TelemetryEvent, Upload, User
 from .schemas import CATEGORIES, StrictModel
+from .telemetry import experiment_variant, record_event
 
 logger = logging.getLogger(__name__)
 PROMPT_VERSION = 'vision-publish-3'
@@ -29,6 +32,7 @@ Question = Annotated[str, Field(min_length=1, max_length=200)]
 class VisionRequest(StrictModel):
     images: list[str] = Field(min_length=1, max_length=3)
     note: str = Field(default='', max_length=500)
+    attempt_id: UUID | None = None
 
     @field_validator('images')
     @classmethod
@@ -109,6 +113,14 @@ BATCH_PROMPT = (
     + json.dumps(VisionBatch.model_json_schema(), ensure_ascii=False)
 )
 
+BATCH_DEDUP_PROMPT = (
+    '先逐张列出可见的待售物品，再跨照片核对是否是同一件实物的整体、背面或局部。'
+    '仅当清晰文字、独特外观或位置组合可以对应时合为一张卡，并合并其 photo_indices；'
+    '同一张照片中并排出现的两件实物应各有一张卡，即使外观或书名相同。'
+    '只有品类相同或证据不足时保留各自的卡片，并用 uncertainties 提醒核对。'
+    + BATCH_PROMPT
+)
+
 
 SYSTEM_PROMPT = (
     '你是校园二手商品发布助手。只生成 JSON 商品信息建议，逐字段依据图片可见证据。'
@@ -139,6 +151,13 @@ SYSTEM_PROMPT = (
     + json.dumps(VisionDraft.model_json_schema(), ensure_ascii=False)
 )
 
+SUBJECT_FIRST_PROMPT = (
+    '先确认卖家要出售的主体，再依据照片描述可核实的特征。'
+    '例如桌上的台灯是主体时，不要将旁边的笔记本当成附带商品；'
+    '主体不清楚时先请求确认，无法核实的特征不写入建议。'
+    + SYSTEM_PROMPT
+)
+
 
 def image_data(path):
     """Re-encode bounded local files; never fetch a client-supplied URL."""
@@ -159,6 +178,14 @@ def image_data(path):
         raise HTTPException(422, '照片无法读取，请重新上传后再识别') from None
 
 
+def vision_content(images, note):
+    """Build the multimodal input shared by serving and offline evaluation."""
+    content = [{'type': 'text', 'text': '请生成待确认的商品建议。用户补充说明：' + json.dumps(note, ensure_ascii=False)}]
+    content.extend({'type': 'image_url', 'image_url': {
+        'url': 'data:image/jpeg;base64,' + base64.b64encode(image).decode()}} for image in images)
+    return content
+
+
 class VisionService:
     def __init__(self, settings, observer=None):
         self.settings = settings
@@ -174,8 +201,9 @@ class VisionService:
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
 
-    async def generate(self, user_id, images, note, *, batch=False):
-        digest = hashlib.sha256(json.dumps([PROMPT_VERSION, 'batch-1' if batch else 'single',
+    async def generate(self, user_id, images, note, *, batch=False, variant='A'):
+        prompt_key = ('batch-dedup-v1' if batch else 'single-subject-v1', variant)
+        digest = hashlib.sha256(json.dumps([PROMPT_VERSION, prompt_key,
                                            self.settings.vision_model, note]).encode())
         for image in images:
             digest.update(hashlib.sha256(image).digest())
@@ -198,18 +226,22 @@ class VisionService:
                 if len(attempts) >= self.settings.vision_hourly_limit:
                     raise HTTPException(429, '本小时识图次数已用完，可继续手动填写')
                 attempts.append(now)
-                task = asyncio.create_task(self._run(key, images, note, batch))
+                task = asyncio.create_task(self._run(key, images, note, batch, variant))
                 # A disconnected caller may leave nobody awaiting this task's error.
                 task.add_done_callback(lambda done: done.exception() if not done.cancelled() else None)
                 self.pending[key] = task
         return await asyncio.shield(task)
 
-    async def _run(self, key, images, note, batch):
+    async def _run(self, key, images, note, batch, variant):
         started = time.monotonic()
         outcome = 'error'
         try:
-            async with asyncio.timeout(self.settings.vision_timeout):
-                result = await (self._request_batch(images, note) if batch else self._request(images, note))
+            from .observability import model_operation
+
+            with model_operation('vision_batch' if batch else 'vision_draft'):
+                async with asyncio.timeout(self.settings.vision_timeout):
+                    request = self._request_batch if batch else self._request
+                    result = await request(images, note, variant)
             async with self.lock:
                 self.cache[key] = (time.monotonic(), result)
                 while len(self.cache) > 128:
@@ -226,20 +258,20 @@ class VisionService:
             logger.info('vision outcome=%s images=%d elapsed_ms=%d', outcome, len(images),
                         (time.monotonic() - started) * 1000)
 
-    async def _request(self, images, note):
-        return await self._complete(images, note, SYSTEM_PROMPT, VisionDraft, 1200)
+    async def _request(self, images, note, variant):
+        prompt = SUBJECT_FIRST_PROMPT if variant == 'B' else SYSTEM_PROMPT
+        return await self._complete(images, note, prompt, VisionDraft, 1200)
 
-    async def _request_batch(self, images, note):
-        result = await self._complete(images, note, BATCH_PROMPT, VisionBatch, 4000)
+    async def _request_batch(self, images, note, variant):
+        prompt = BATCH_DEDUP_PROMPT if variant == 'B' else BATCH_PROMPT
+        result = await self._complete(images, note, prompt, VisionBatch, 4000)
         if any(index > len(images) for item in result.items for index in item.photo_indices):
             raise HTTPException(502, '识图结果引用了不存在的照片，请重试')
         return result
 
     async def _complete(self, images, note, prompt, schema, max_tokens):
         started = time.monotonic()
-        content = [{'type': 'text', 'text': '请生成待确认的商品建议。用户补充说明：' + json.dumps(note, ensure_ascii=False)}]
-        content.extend({'type': 'image_url', 'image_url': {
-            'url': 'data:image/jpeg;base64,' + base64.b64encode(image).decode()}} for image in images)
+        content = vision_content(images, note)
         payload = {'model': self.settings.vision_model, 'stream': False, 'temperature': 0.1,
                    'max_tokens': max_tokens, 'response_format': {'type': 'json_object'},
                    'messages': [{'role': 'system', 'content': prompt}, {'role': 'user', 'content': content}]}
@@ -257,6 +289,9 @@ class VisionService:
                 break
         try:
             body = response.json()
+            from .observability import collect_provider_usage
+
+            collect_provider_usage(body)
             self._observe({'node': 'vision', 'model': self.settings.vision_model,
                            'elapsed_ms': (time.monotonic() - started) * 1000,
                            'usage': body.get('usage') if isinstance(body, dict) else None})
@@ -281,6 +316,17 @@ class VisionService:
 def register_vision(app, get_db, require_user, settings):
     app.state.vision = VisionService(settings)
 
+    def serving_variant(db, node, user_id, attempt_id):
+        # A retried response keeps the variant it originally issued even after a rollout change.
+        if attempt_id:
+            previous = db.scalar(select(TelemetryEvent.variant).where(
+                TelemetryEvent.actor_id == user_id, TelemetryEvent.node == node,
+                TelemetryEvent.event == 'generated', TelemetryEvent.attempt_id == str(attempt_id)))
+            db.rollback()
+            if previous:
+                return previous
+        return experiment_variant(settings, node, user_id)
+
     def prepare(data: VisionRequest, db: Session = Depends(get_db), user: User = Depends(require_user)):
         if not settings.vision_enabled:
             raise HTTPException(503, '识图发布暂未开启，可继续手动填写')
@@ -294,12 +340,28 @@ def register_vision(app, get_db, require_user, settings):
                 raise HTTPException(404, '照片不存在或无权使用，请重新上传')
             paths.append(path)
         db.rollback()  # Release the database connection before image processing and network I/O.
-        return user_id, [image_data(path) for path in paths], data.note
+        return user_id, [image_data(path) for path in paths], data.note, data.attempt_id
 
     @app.post('/api/v1/items/vision-draft', response_model=VisionDraft)
-    async def vision_draft(prepared=Depends(prepare)):
-        return await app.state.vision.generate(*prepared)
+    async def vision_draft(response: Response, prepared=Depends(prepare), db: Session = Depends(get_db)):
+        user_id, images, note, attempt_id = prepared
+        variant = serving_variant(db, 'vision_draft', user_id, attempt_id)
+        response.headers['X-Yandu-AI-Variant'] = variant
+        result = await app.state.vision.generate(user_id, images, note, variant=variant)
+        if attempt_id and result.status == 'ready':
+            fields = [field for field in ('title', 'category', 'description', 'tags') if getattr(result, field)]
+            record_event(db, user_id, 'vision_draft', 'generated', str(attempt_id), variant, {'fields': fields})
+            db.commit()
+        return result
 
     @app.post('/api/v1/items/vision-batch', response_model=VisionBatch)
-    async def vision_batch(prepared=Depends(prepare)):
-        return await app.state.vision.generate(*prepared, batch=True)
+    async def vision_batch(response: Response, prepared=Depends(prepare), db: Session = Depends(get_db)):
+        user_id, images, note, attempt_id = prepared
+        variant = serving_variant(db, 'vision_batch', user_id, attempt_id)
+        response.headers['X-Yandu-AI-Variant'] = variant
+        result = await app.state.vision.generate(user_id, images, note, batch=True, variant=variant)
+        if attempt_id and result.status == 'ready':
+            record_event(db, user_id, 'vision_batch', 'generated', str(attempt_id), variant,
+                         {'candidate_count': len(result.items)})
+            db.commit()
+        return result
