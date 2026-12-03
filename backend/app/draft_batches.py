@@ -9,7 +9,7 @@ from pydantic import Field, ValidationError, field_validator
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from . import draft_metrics
+from . import concepts, draft_metrics
 from .batch_metrics import ImportCompletion
 from .models import ActionLog, Item, ItemDraft, TelemetryEvent, Upload, User
 from .schemas import ItemCreate, ItemDraftUpdate, StrictModel
@@ -49,7 +49,7 @@ class PublishBatch(StrictModel):
         return drafts
 
 
-def register_draft_batches(app, get_db, require_user, settings, mutation_lock, draft_out, item_out, matching):
+def register_draft_batches(app, get_db, require_user, settings, mutation_lock, draft_out, item_out, matching, concept_learning):
     def fingerprint(data):
         excluded = {'request_id'}
         if isinstance(data, VisionImport) and data.review is None:
@@ -164,6 +164,8 @@ def register_draft_batches(app, get_db, require_user, settings, mutation_lock, d
                 db.delete(row)
                 db.add(item)
                 db.flush()
+                concepts.link_item(db, item)
+                concept_learning.enqueue(db, item.id)
                 jobs.extend(matching.enqueue_item(db, item))
                 log(db, user, 'item.publish', item.id)
                 draft_metrics.published(db, user_id, row.text_telemetry, fields.model_dump())
@@ -172,4 +174,5 @@ def register_draft_batches(app, get_db, require_user, settings, mutation_lock, d
             db.commit()
         for job_id in jobs:
             matching.run_or_wake(job_id)
+        concept_learning.run_or_wake()
         return [item_out(item, db, user) for item in published]

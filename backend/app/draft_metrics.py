@@ -14,7 +14,7 @@ from sqlalchemy.orm import aliased
 
 from .models import TelemetryEvent
 from .schemas import StrictModel
-from .telemetry import record_event
+from .telemetry import metrics_actor_scope, record_event
 
 
 ITEM = ('title', 'description', 'category', 'price', 'campus', 'condition_grade', 'tags')
@@ -193,9 +193,10 @@ def published(db, actor, context, values):
                  {'fields': changes, 'supplemented': supplemented})
 
 
-def summary(db, since, until):
+def summary(db, since, until, *, include_demo=False):
     nodes = ('intent_parse', 'item_parse')
     rows = db.scalars(select(TelemetryEvent).where(
+        metrics_actor_scope(TelemetryEvent.actor_id, include_demo),
         TelemetryEvent.node.in_(nodes), TelemetryEvent.created_at >= since,
         TelemetryEvent.created_at < until, TelemetryEvent.event != 'generated')).all()
     out = []
@@ -210,7 +211,8 @@ def summary(db, since, until):
             .outerjoin(applied, and_(applied.node == shown.node, applied.actor_id == shown.actor_id,
                                      applied.attempt_id == shown.attempt_id, applied.event == f'applied_{field}',
                                      applied.created_at < until))
-            .where(shown.node == 'vision_draft', shown.event == f'shown_{field}',
+            .where(metrics_actor_scope(shown.actor_id, include_demo),
+                   shown.node == 'vision_draft', shown.event == f'shown_{field}',
                    shown.created_at >= since, shown.created_at < until))
         for version, payload, application in found:
             if field in payload['fields']:

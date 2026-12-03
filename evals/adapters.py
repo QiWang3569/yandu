@@ -18,6 +18,22 @@ with patch('dotenv.load_dotenv', return_value=False):
     from app.schemas import ParsedIntent, ParsedItem
 
 
+def structured_intent(raw):
+    """Adapt recorded flat intents to the structured extraction shape the parser prompts for."""
+    if not isinstance(raw, dict) or 'conditions' in raw:
+        return raw
+
+    def conditions(role, values):
+        return [{'role': role, 'term': term, 'quote': term} for term in values or []]
+
+    return {'category': raw.get('category'), 'max_price': raw.get('max_price'),
+            'campus': raw.get('campus') or '不限校区', 'condition_grade': raw.get('condition_grade'),
+            'conditions': (conditions('required', raw.get('keywords'))
+                           + conditions('excluded', raw.get('excluded_keywords'))
+                           + conditions('preferred', raw.get('preferences'))),
+            'clarification': raw.get('clarification')}
+
+
 def _invoke(case, settings):
     task, data = case['task'], case['input']
     if task == 'candidate_review':
@@ -54,11 +70,10 @@ def evaluate(case, profile, key, *, client=None, sleep=time.sleep, vision_images
                     result['raw_score_output'] = projected.model_dump(mode='json')
                 else:
                     result['raw_score_output'] = copy.deepcopy(raw)
-            elif case['task'] == 'item_parse':
+                return copy.deepcopy(structured_intent(raw))
+            if case['task'] == 'item_parse':
                 ParsedItem.model_validate(raw)
-                result['raw_score_output'] = copy.deepcopy(raw)
-            else:
-                result['raw_score_output'] = copy.deepcopy(raw)
+            result['raw_score_output'] = copy.deepcopy(raw)
             return copy.deepcopy(raw)
         except CallFailure as exc:
             result['error'] = exc.code

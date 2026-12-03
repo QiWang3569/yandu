@@ -9,6 +9,23 @@
 
 公开数据的适用任务、下载核查和补标建议见 [公开数据集调研报告](PUBLIC_DATASET_REVIEW.md)。
 
+## 题目与参考答案的来源
+
+| 数据 | 原始输入 | 燕渡的参考答案 |
+|---|---|---|
+| 默认业务 48 题 | 助手构造需求解析 24 题、商品提取 8 题、求购解析 8 题、候选精筛 8 题。 | 助手同时编写预期字段、匹配判断和理由。48 题均为开发集草案。[用例说明](../evals/DATASET.md) |
+| 固定搜索 80 题、52 件商品 | Codex 构造校园商品、查询及改写。80 题属于 68 个样本族。 | 运行被测程序前，助手预先列出筛选条件和相关商品 ID。商品目录和全部用例都待团队复核。[首轮报告](SEARCH_EVALUATION_REPORT.md) |
+| 公开试跑 8 条文案、8 张图片 | 文案取自 TaoDescribe，图片取自 Products-10K。文案抽样只覆盖服饰、鞋和手表；8 张图片均为可辨认的单件商品。 | Codex 根据原文和图片预标燕渡业务字段。文案试跑只核对类别和价格应为空，图片 8 张有 6 张与预标类别一致。[抽样与逐例结果](PUBLIC_DATASET_PILOT_REPORT.md) |
+| 搜索专项 | 11 月 21 日的笔记本歧义专项扩展原商品库。另一次实验由同一助手新编 18 件商品和 28 条查询，含 12 种有货意图各两种说法、4 条无货查询。 | 专项答案按实验目的预先编写，后者也未独立复核。分析表现时须注明使用的商品库和查询版本。[笔记本专项](../evals/experiments/2026-11-21-local-embeddings/README.md) · [新商品专项](../evals/experiments/2026-11-21-server-embeddings/README.md) |
+
+11 月 15 日横评中的 136 道题由上述 48 道业务题、80 道搜索题和 8 道公开文案组成。七组远程配置各跑三轮，得到 2,856 次远程请求。重复轮次能观察同一输入的输出波动，独立题目的数量仍是 136。图片另行评测。[运行记录](MODEL_SELECTION_REPORT.md)
+
+### 哪些结论需要额外的数据
+
+- **预算按项目约定的区间评分。** [“两百多买鼠标”](../evals/search_benchmark/cases/search-price-01.json)要求 200–300 元，含两端。当前固定库中符合的鼠标为 220、260、300 元。1.2 历史基线曾按约价把 40 元和 50 元商品也列为相关；该轮结果应按原版本解释。
+- **偏好影响排序。** [“最好带车锁”](../evals/search_benchmark/cases/search-preference-01.json)允许两辆合格的自行车都出现，但带锁车要排在普通车之前。评分器 1.3 在有优先标注的用例上单独核对顺序，换序会使整例失败。MRR、AP@5、Recall@10 继续衡量二元相关性。[搜索评分口径](SEARCH_EVALUATION.md)
+- **开发集分数不能估计真实用户命中率。** 11 月 21 日的实验中，同一版本的本地规则在反复调过的有货查询上首位命中 74/74，在新商品、新问法上为 8/24。两批题的商品与措辞同时变化，无法单独归因。正式比较可请未参与调参的同学独立写查询，对冻结商品库分别标记全部合格商品和更符合偏好的商品，再按意图整组留出。这样即使暂不使用线上数据，也能验证新场景。[逐项对照](../evals/experiments/2026-11-21-server-embeddings/README.md)
+
 ## 文件与职责
 
 | 位置 | 职责 |
@@ -22,9 +39,9 @@
 | `evals/selection_policy.json` | 选型门槛、规则状态与最少样本量 |
 | `evals/reporting.py` | 汇总、选型理由、失败清单、回归比较 |
 | `scripts/run_model_eval.py` | `validate`、`list`、`run`、`compare` 命令 |
-| `evals/baselines/local-rules-v1.2/` | 评分器 1.2 的本地规则回归基线；旧版基线保留在原目录 |
+| `evals/baselines/local-rules-v1.3/` | 评分器 1.3 的本地规则回归基线；旧版基线保留在原目录 |
 | `evals/search_benchmark/` | 固定商品库、80 条搜索用例、12 组蜕变关系 |
-| `evals/baselines/search-v1.2/` | 搜索 local / oracle 各重复三次的回归基线 |
+| `evals/baselines/search-v1.3/` | 搜索 local / oracle 各重复三次的回归基线 |
 
 ## 本地执行
 
@@ -34,7 +51,7 @@
 python scripts/run_model_eval.py validate
 python scripts/run_model_eval.py list --tasks intent_parse
 python scripts/run_model_eval.py run --models local-rules --output test-results/model-eval
-python scripts/run_model_eval.py compare --baseline evals/baselines/local-rules-v1.2 --current test-results/model-eval --output test-results/model-regression --fail-on-regression
+python scripts/run_model_eval.py compare --baseline evals/baselines/local-rules-v1.3 --current test-results/model-eval --output test-results/model-regression --fail-on-regression
 ```
 
 Windows也可将 `python` 替换为 `.\.venv\Scripts\python.exe`。每次运行使用新的空目录；省略 `--output` 时自动生成 `evals/results/<UTC时间及随机ID>/`，该目录不进入Git。

@@ -13,6 +13,7 @@ from backend.app.schemas import (
     CAMPUSES, CATEGORIES, CONDITIONS, ItemParseRequest, ParsedIntent,
     ParsedItem, ParsedWanted, QueryIn, WantedParseRequest,
 )
+from .common import reject_duplicate_keys
 
 
 Task = Literal['intent_parse', 'item_parse', 'wanted_parse', 'candidate_review', 'vision_draft', 'smart_search']
@@ -259,15 +260,6 @@ class Case(Strict):
         return self
 
 
-def _unique_object(pairs):
-    result = {}
-    for key, value in pairs:
-        if key in result:
-            raise ValueError(f'duplicate JSON key: {key}')
-        result[key] = value
-    return result
-
-
 def validate_cases(path: str | Path) -> list[dict]:
     """Load a file or recursive directory, rejecting ID and split leakage."""
     path = Path(path)
@@ -280,7 +272,7 @@ def validate_cases(path: str | Path) -> list[dict]:
     image_splits: dict[str, str] = {}
     for filename in files:
         try:
-            raw = json.loads(filename.read_text(encoding='utf-8-sig'), object_pairs_hook=_unique_object,
+            raw = json.loads(filename.read_text(encoding='utf-8-sig'), object_pairs_hook=reject_duplicate_keys,
                              parse_constant=lambda value: (_ for _ in ()).throw(ValueError(f'invalid JSON number: {value}')))
             case = Case.model_validate(raw).model_dump(mode='json')
             if case['id'] in ids:

@@ -29,7 +29,7 @@ def answer(value):
 def test_reuses_production_prompt_and_records_usage():
     def handler(request):
         body = json.loads(request.content)
-        assert '不擅自增加用户未说的条件' in body['messages'][0]['content']
+        assert '不要新增用户未说的条件' in body['messages'][0]['content']
         assert body['model'] == 'fixture-model'
         assert '医学部' in body['messages'][1]['content']
         return answer({'category': '数码与影音', 'max_price': 200, 'campus': '医学部', 'keywords': ['耳机', '无线']})

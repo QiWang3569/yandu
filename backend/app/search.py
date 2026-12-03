@@ -1,17 +1,15 @@
 """Unified search, hard-constraint filtering, and candidate recall shared by items, wanted posts, smart search, and buyer intents."""
-from sqlalchemy import func, or_, select
+from sqlalchemy import and_, func, or_, select
 
-from .models import Item
+from . import concepts
+from .models import Item, ItemConcept
 from .schemas import CONDITIONS, ParsedIntent
 from .services import (
+    ATTRIBUTE_ALIASES,
     EXCLUSION_NEGATION_PREFIX,
-    FEATURES,
-    NEGATION_PREFIX,
     condition_matches,
     is_around_price,
     item_text,
-    keyword_coverage,
-    normalize,
     parse_intent,
     similarity,
     term_matches,
@@ -19,13 +17,51 @@ from .services import (
 )
 
 
-def keyword_filters(query, *columns):
+def attribute_aliases(word):
+    for canonical, synonyms in ATTRIBUTE_ALIASES.items():
+        if word == canonical or word in synonyms:
+            return synonyms
+    return []
+
+
+def concept_links(db, items):
+    """Item-to-concept links for a batch, empty when no catalog is loaded."""
+    if concepts.current().pattern is None or not items:
+        return {}
+    rows = db.execute(select(ItemConcept.item_id, ItemConcept.concept_id)
+                      .where(ItemConcept.item_id.in_([item.id for item in items]))).all()
+    links = {}
+    for item_id, concept_id in rows:
+        links.setdefault(item_id, set()).add(concept_id)
+    return links
+
+
+def word_matches(word, item, text, links):
+    """Concept links decide when an item is cataloged; text matching covers the rest."""
+    concept_ids = set(concepts.expand_term(word)[0])
+    linked = links.get(item.id)
+    if concept_ids and linked is not None:
+        return bool(concept_ids & linked)
+    return term_matches(word, text)
+
+
+def keyword_filters(query, *columns, item_model=None):
     # Every whitespace-separated term must match; aliases of one term are alternatives.
     for word in dict.fromkeys(query.lower().split()):
-        normalized = normalize(word)
-        aliases = {word, normalized, *FEATURES.get(normalized, [])} - {''}
-        yield or_(*(func.lower(column).contains(alias.lower(), autoescape=True)
-                    for column in columns for alias in aliases))
+        concept_ids, aliases = concepts.expand_term(word)
+        surfaces = {word, *aliases, *attribute_aliases(word)} - {''}
+        text = or_(*(func.lower(column).contains(alias.lower(), autoescape=True)
+                     for column in columns for alias in surfaces))
+        if concept_ids and item_model is not None:
+            # Items with concept links use the table; legacy unlinked rows fall back to text.
+            linked = select(ItemConcept.item_id)
+            yield or_(
+                item_model.id.in_(select(ItemConcept.item_id).where(
+                    ItemConcept.concept_id.in_(concept_ids))),
+                and_(item_model.id.not_in(linked), text),
+            )
+        else:
+            yield text
 
 
 def _spec_field(spec, name: str, default=None):
@@ -119,17 +155,20 @@ def search_items_by_intent(
     target_cents = _spec_max_price_cents(parsed)
     query = apply_intent_filters(select(Item), parsed, around=around, demo_mode=settings.demo_mode)
 
+    items = list(db.scalars(query))
+    links = concept_links(db, items)
     scored = []
-    for item in db.scalars(query):
+    for item in items:
         text = item_text(item)
         if any(
             term_matches(word, text, ignore_negated=True, negation_prefix=EXCLUSION_NEGATION_PREFIX)
             for word in parsed.excluded_keywords
         ):
             continue
-        matched, coverage = keyword_coverage(parsed.keywords, text)
+        matched = [word for word in parsed.keywords if word_matches(word, item, text, links)]
         if parsed.keywords and not matched:
             continue
+        coverage = len(matched) / len(parsed.keywords) if parsed.keywords else 1.0
         scored.append((item, coverage))
 
     def sort_key(entry):
@@ -208,7 +247,12 @@ def recall_candidates_for_intent(
         query = query.where(Item.embedding_model == intent.embedding_model, Item.embedding.is_not(None))
         if db.bind.dialect.name == 'postgresql' and intent.embedding is not None:
             query = query.order_by(Item.embedding.op('<=>')(intent.embedding)).limit(limit)
-    candidates = [(item_snapshot(i), similarity(i, intent, settings)) for i in db.scalars(query)]
+    items = list(db.scalars(query))
+    if settings.embedding_mode != 'remote' and intent.keywords:
+        links = concept_links(db, items)
+        items = [item for item in items
+                 if any(word_matches(word, item, item_text(item), links) for word in intent.keywords)]
+    candidates = [(item_snapshot(i), similarity(i, intent, settings)) for i in items]
     if settings.ai_mode == 'local' or settings.embedding_mode == 'remote':
         candidates = [(i, s) for i, s in candidates if s >= settings.threshold]
     candidates.sort(key=lambda pair: (-pair[1], pair[0]['price_cents'], pair[0]['id']))

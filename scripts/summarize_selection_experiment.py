@@ -16,7 +16,7 @@ import sys
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / 'backend'))
-from evals.common import digest, read_json, write_json
+from evals.common import digest, read_json, read_records, write_json
 from evals.reporting import _gate, _percentile
 
 
@@ -150,7 +150,7 @@ def export(run, destination, iterations=5000, seed=20261115):
     cases = {c['id']: c for c in read_json(run / 'cases.json')}
     summary = read_json(run / 'summary.json')
     policy = read_json(run / 'policy.json')
-    rows = [json.loads(line) for line in (run / 'records.jsonl').read_text(encoding='utf-8').splitlines()]
+    rows = read_records(run / 'records.jsonl')
     profiles = {p['id']: p for p in manifest['models']}
     expected = {(m, c['id'], repeat) for m, p in profiles.items() for c in cases.values()
                 if c['task'] in p['tasks'] for repeat in range(1, manifest['repeats'] + 1)}
@@ -201,4 +201,7 @@ if __name__ == '__main__':
     parser.add_argument('--run', type=Path, required=True)
     parser.add_argument('--output', type=Path, required=True)
     args = parser.parse_args()
-    export(args.run, args.output)
+    try:
+        export(args.run, args.output)
+    except (OSError, ValueError) as exc:
+        parser.error(str(exc))

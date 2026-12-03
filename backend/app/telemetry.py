@@ -1,10 +1,15 @@
 """Shared keys and immutable observations for AI product metrics."""
 import hashlib
 
+from sqlalchemy import true
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
 from .models import TelemetryEvent
+
+
+def metrics_actor_scope(actor_id, include_demo):
+    return true() if include_demo else actor_id.not_like('demo-%')
 
 
 def experiment_variant(settings, node: str, subject_id: str) -> str:

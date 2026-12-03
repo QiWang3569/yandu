@@ -1,5 +1,6 @@
 """Bounded buyer workflow: read supplied candidates, never execute model instructions."""
 import json
+import time
 from typing import Literal
 
 import httpx
@@ -8,6 +9,18 @@ from pydantic import Field
 from .config import Settings
 from .observability import collect_provider_usage, model_operation
 from .schemas import StrictModel
+
+REVIEW_PROMPT_VERSION = 'review-1'
+
+
+def notify(observer, data):
+    """Observability hook; must never change request behavior."""
+    if observer is None:
+        return
+    try:
+        observer(data)
+    except Exception:
+        pass
 
 
 class ModelUnavailable(Exception):
@@ -28,20 +41,25 @@ class Assessment(StrictModel):
     @classmethod
     def checked(cls, value, item, intent):
         result = cls.model_validate(value)
-        criteria = {*intent['keywords'], *intent['excluded_keywords'], *intent['preferences'], '商品'}
-        hard = {*intent['keywords'], *intent['excluded_keywords']}
+        keywords = intent.get('keywords', [])
+        excluded = intent.get('excluded_keywords', [])
+        criteria = {*keywords, *excluded, *intent.get('preferences', []), '商品'}
         source = [item['title'], item['description'], *item['tags']]
         if any(e.criterion not in criteria or not any(e.quote in s for s in source) for e in result.evidence):
             raise ValueError('Ungrounded evidence')
         if result.verdict in {'MATCH', 'NO_MATCH'} and not result.evidence:
             raise ValueError('A definitive judgment requires evidence')
-        if result.verdict == 'NO_MATCH' and not any(e.criterion in hard for e in result.evidence):
+        if result.verdict == 'NO_MATCH' and not any(e.criterion in {*keywords, *excluded} for e in result.evidence):
             raise ValueError('A preference cannot reject a candidate')
         if result.verdict == 'MATCH':
-            missing = hard - {e.criterion for e in result.evidence}
+            # Absence of an excluded term is normal; only required items need positive evidence.
+            if any(term and term in ' '.join(source) for term in excluded):
+                raise ValueError('Excluded term present in a MATCH')
+            missing = set(keywords) - {e.criterion for e in result.evidence}
             if missing:
                 result.verdict = 'UNCERTAIN'
-                result.questions = list(dict.fromkeys([*result.questions, *(f'请确认商品是否满足“{k}”这一条件？' if k in intent['keywords'] else f'请确认商品是否具有不接受的特征“{k}”？' for k in sorted(missing))]))[:6]
+                result.questions = list(dict.fromkeys([*result.questions, *(f'请确认商品是否满足“{k}”这一条件？'
+                                                                              for k in sorted(missing))]))[:6]
         if result.verdict == 'UNCERTAIN' and not result.questions:
             raise ValueError('An uncertain judgment requires a question')
         if any(not q.strip() or len(q) > 160 for q in result.questions):
@@ -49,7 +67,8 @@ class Assessment(StrictModel):
         return result
 
 
-def chat_json(system: str, payload, settings: Settings, max_tokens=2500):
+def chat_json(system: str, payload, settings: Settings, max_tokens=2500, observer=None):
+    started = time.monotonic()
     try:
         options = {'thinking': {'type': settings.model_thinking}} if settings.model_thinking else {}
         with httpx.Client(timeout=settings.model_timeout) as client:
@@ -62,6 +81,9 @@ def chat_json(system: str, payload, settings: Settings, max_tokens=2500):
             response.raise_for_status()
             body = response.json()
             collect_provider_usage(body)
+            notify(observer, {'node': 'chat', 'model': settings.deepseek_model,
+                              'elapsed_ms': (time.monotonic() - started) * 1000,
+                              'usage': body.get('usage') if isinstance(body, dict) else None})
             if body['choices'][0].get('finish_reason') == 'length':
                 raise ValueError('Truncated JSON')
             result = json.loads(body['choices'][0]['message']['content'])
@@ -69,10 +91,13 @@ def chat_json(system: str, payload, settings: Settings, max_tokens=2500):
                 raise ValueError('Expected JSON object')
             return result
     except (httpx.HTTPError, ValueError, KeyError, IndexError, TypeError, AttributeError):
+        notify(observer, {'node': 'chat', 'model': settings.deepseek_model, 'error': 'model_unavailable',
+                          'elapsed_ms': (time.monotonic() - started) * 1000})
         raise ModelUnavailable('model_unavailable') from None
 
 
-def review_candidates(intent: dict, items: list[dict], settings: Settings, *, variant='A') -> list[Assessment]:
+def review_candidates(intent: dict, items: list[dict], settings: Settings, *,
+                      variant='A', observer=None) -> list[Assessment]:
     if not items:
         return []
     system = (
@@ -97,7 +122,8 @@ def review_candidates(intent: dict, items: list[dict], settings: Settings, *, va
         system += ('逐条核对必需项与排除项。例：买家要求蓝牙且不要接收器，商品只写“无线”时判 UNCERTAIN，'
                    '问清连接方式；商品明确写“仅支持接收器”时判 NO_MATCH。偏好颜色没写不影响硬条件。')
     with model_operation('candidate_review'):
-        response = chat_json(system, {'intent': intent, 'items': items}, settings, max_tokens=5000)
+        response = chat_json(system, {'intent': intent, 'items': items}, settings, max_tokens=5000,
+                             **({'observer': observer} if observer is not None else {}))
         try:
             if set(response) != {'assessments'} or not isinstance(response['assessments'], list):
                 raise ValueError('Invalid batch')

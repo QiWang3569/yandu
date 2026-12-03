@@ -84,7 +84,7 @@ def test_completed_review_metrics_and_coverage(client, app, provider):
     with app.state.session_factory() as db:
         assert len(db.scalars(select(TelemetryEvent).where(TelemetryEvent.event == 'completed',
                                                          TelemetryEvent.attempt_id == adjusted)).all()) == 1
-        report = summary(db, now() - timedelta(days=1), now())
+        report = summary(db, now() - timedelta(days=1), now(), include_demo=True)
     a = {row['metric']: row for row in report if row['variant'] == 'A'}
     changed = a['发生合并或移除的已核对批次占比']
     assert (changed['numerator'], changed['denominator'], changed['value']) == (2, 3, 66.67)

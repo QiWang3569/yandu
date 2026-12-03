@@ -5,23 +5,37 @@ the search implementation; the oracle injects gold intent, never gold result IDs
 """
 import copy
 from datetime import datetime
+from decimal import Decimal
 from pathlib import Path
 from time import perf_counter
 from types import SimpleNamespace
-from typing import Literal
+from typing import Annotated, Literal
 
-from pydantic import Field, model_validator
+from pydantic import Field, TypeAdapter, field_validator, model_validator
 
 from .common import digest, read_json
 from .schema import CandidateItem, Case, Nonempty, ParseExpected, ParseInput, Strict, normalize_term, validate_business_payload
+
+
+BudgetAmount = Annotated[Decimal, Field(strict=False, ge=0, le=999999, decimal_places=2)]
+BUDGET_AMOUNT = TypeAdapter(BudgetAmount)
 
 
 class SearchExpected(Strict):
     parse: ParseExpected
     oracle_intent: dict
     relevant_item_ids: list[Nonempty]
+    preferred_item_ids: list[Nonempty] | None = Field(default=None, min_length=1)
     retrieval_applicable: bool = True
     around_price: bool = False
+    min_price: BudgetAmount | None = None
+
+    @field_validator('min_price', mode='before')
+    @classmethod
+    def numeric_min_price(cls, value):
+        if value is not None and type(value) not in (int, float):
+            raise ValueError('min_price must be a JSON number or null')
+        return value
 
 
 def validate_search_case(case):
@@ -34,7 +48,15 @@ def validate_search_case(case):
     if set(target.oracle_intent) != {'category', 'max_price', 'campus', 'condition_grade',
                                       'keywords', 'excluded_keywords', 'preferences', 'clarification'}:
         raise ValueError('Oracle intent must explicitly specify all eight fields')
-    validate_business_payload('intent_parse', target.oracle_intent)
+    oracle = validate_business_payload('intent_parse', target.oracle_intent)
+    if target.min_price is not None and oracle.max_price is not None and target.min_price > oracle.max_price:
+        raise ValueError('min_price exceeds max_price')
+    if target.preferred_item_ids is not None:
+        preferred = set(target.preferred_item_ids)
+        if len(preferred) != len(target.preferred_item_ids) or not preferred < set(target.relevant_item_ids):
+            raise ValueError('preferred_item_ids must be a unique, proper subset of relevant_item_ids')
+        if not oracle.preferences:
+            raise ValueError('preferred_item_ids require an annotated preference')
     # Reuse all existing parse-label validation, including synonyms and negations.
     Case.model_validate({**case, 'task': 'intent_parse', 'expected': case['expected']['parse']})
 
@@ -88,6 +110,26 @@ class Relation(Strict):
         return self
 
 
+def validate_relation_answers(relation, base, mutated, prices):
+    before, after = set(base['relevant_item_ids']), set(mutated['relevant_item_ids'])
+    if relation['relation'] == 'invariant':
+        def oracle_filters(expected):
+            return semantic_intent({**expected['oracle_intent'], 'around_price': expected.get('around_price', False),
+                                    'min_price': expected.get('min_price')}, expected['parse'])
+
+        if before != after or oracle_filters(base) != oracle_filters(mutated):
+            raise ValueError(f"{relation['id']}: invariant relation contradicts annotated intents or relevant items")
+        if base.get('preferred_item_ids') and mutated.get('preferred_item_ids'):
+            if set(base['preferred_item_ids']) != set(mutated['preferred_item_ids']):
+                raise ValueError(f"{relation['id']}: invariant queries have conflicting preference labels")
+    else:
+        cap = relation['max_price_cents']
+        if not after <= before or after.intersection(relation['forbidden_item_ids']):
+            raise ValueError(f"{relation['id']}: subset relation contradicts relevance labels")
+        if cap is not None and any(prices[item_id] > cap for item_id in after):
+            raise ValueError(f"{relation['id']}: subset relevance labels exceed relation budget")
+
+
 def load_search_assets(cases, catalog_path, relations_path=None):
     search_cases = {c['id']: c for c in cases if c['task'] == 'smart_search'}
     if not search_cases:
@@ -97,11 +139,21 @@ def load_search_assets(cases, catalog_path, relations_path=None):
     if not catalog_path:
         raise ValueError('smart_search requires --catalog')
     catalog = Catalog.model_validate(read_json(catalog_path)).model_dump(mode='json')
-    ids = {i['id'] for i in catalog['items']}
+    prices = {i['id']: i['price_cents'] for i in catalog['items']}
     from .scoring import score_case
     for case in search_cases.values():
-        if set(case['expected']['relevant_item_ids']) - ids:
+        target = case['expected']
+        relevant = set(target['relevant_item_ids'])
+        if relevant - prices.keys():
             raise ValueError(f'{case["id"]}: relevant item missing from catalog')
+        minimum = target.get('min_price')
+        floor_cents = Decimal(str(minimum)) * 100 if minimum is not None else 0
+        maximum = target['oracle_intent']['max_price']
+        cap_cents = None if maximum is None else Decimal(str(maximum)) * (115 if target.get('around_price') else 100)
+        for item_id in sorted(relevant):
+            cents = prices[item_id]
+            if cents < floor_cents or (cap_cents is not None and cents > cap_cents):
+                raise ValueError(f'{case["id"]}: relevant item {item_id} falls outside its budget')
         parse_case = {**case, 'task': 'intent_parse', 'expected': case['expected']['parse']}
         if not score_case(parse_case, case['expected']['oracle_intent'])['passed']:
             raise ValueError(f'{case["id"]}: oracle intent contradicts parse annotations')
@@ -119,8 +171,9 @@ def load_search_assets(cases, catalog_path, relations_path=None):
             a, b = (search_cases[relation[k]] for k in ('base', 'mutated'))
             if (a['split'], a['family']) != (b['split'], b['family']):
                 raise ValueError('Related cases must share split and family')
-            if set(relation['forbidden_item_ids']) - ids:
+            if set(relation['forbidden_item_ids']) - prices.keys():
                 raise ValueError('Relation references unknown forbidden items')
+            validate_relation_answers(relation, a['expected'], b['expected'], prices)
     return catalog, relations
 
 
@@ -186,7 +239,8 @@ def evaluate_search(case, profile, key, context, *, client, sleep):
     result['search_latency_ms'] = (perf_counter() - retrieval_started) * 1000
     result['output'] = {'parsed': parsed, 'ranked_item_ids': ids, 'total': total}
     raw = result['raw_score_output']
-    result['raw_score_output'] = {'parsed': {**raw, 'around_price': parsed['around_price']},
+    budget_fields = {field: parsed[field] for field in ('min_price', 'around_price') if field in parsed}
+    result['raw_score_output'] = {'parsed': {**raw, **budget_fields},
         'ranked_item_ids': ids, 'total': total} if raw is not None else None
     result['fallback_used'] = result['error'] is not None
     result['latency_ms'] = round((perf_counter() - started) * 1000, 3)
@@ -200,13 +254,25 @@ def score_search(case, output, error, score_parse):
              and all(type(x) is str for x in output['ranked_item_ids'])
              and len(set(output['ranked_item_ids'])) == len(output['ranked_item_ids'])
              and type(output['total']) is int and output['total'] == len(output['ranked_item_ids']))
-    parsed = {k: v for k, v in output['parsed'].items() if k != 'around_price'} if valid else None
+    lower = output['parsed'].get('min_price') if valid else None
+    if lower is not None:
+        try:
+            lower = BUDGET_AMOUNT.validate_python(lower)
+        except ValueError:
+            valid = False
+    parsed = {k: v for k, v in output['parsed'].items() if k not in ('around_price', 'min_price')} if valid else None
     parse_case = {**case, 'task': 'intent_parse', 'expected': target['parse']}
     result = score_parse(parse_case, parsed, error=error or (None if valid else 'search_schema_error'))
     metrics = result['metrics']
     result['checks'].append({'field': 'around_price', 'expected': target.get('around_price', False),
         'actual': output['parsed'].get('around_price') if valid else None,
         'passed': bool(valid and error is None and output['parsed'].get('around_price') is target.get('around_price', False))})
+    if 'min_price' in target:
+        expected = target['min_price']
+        minimum = Decimal(str(expected)) if expected is not None else None
+        result['checks'].append({'field': 'min_price', 'expected': expected,
+                                 'actual': output['parsed'].get('min_price') if valid else None,
+                                 'passed': valid and error is None and lower == minimum})
     ids = output['ranked_item_ids'] if valid and error is None and metrics['schema_valid'] else []
     gold = set(target['relevant_item_ids'])
     applicable = target.get('retrieval_applicable', True)
@@ -220,6 +286,12 @@ def score_search(case, output, error, score_parse):
     if applicable:
         result['checks'].append({'field': 'retrieval_exact', 'passed': valid and error is None and set(ids) == gold,
                                  'expected': sorted(gold), 'actual': ids})
+    if target.get('preferred_item_ids'):
+        preferred = set(target['preferred_item_ids'])
+        relevant_order = [item_id for item_id in ids if item_id in gold]
+        preferred_first = set(relevant_order[:len(preferred)]) == preferred
+        result['checks'].append({'field': 'preference_order', 'expected': sorted(preferred), 'actual': relevant_order,
+                                 'passed': set(relevant_order) == gold and preferred_first})
     metrics['check_count'] = len(result['checks'])
     metrics['passed_checks'] = sum(c['passed'] for c in result['checks'])
     result['passed'] = all(c['passed'] for c in result['checks']) and error is None and valid

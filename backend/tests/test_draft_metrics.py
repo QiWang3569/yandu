@@ -13,7 +13,7 @@ from conftest import login
 
 def get_metrics(app):
     with app.state.session_factory() as db:
-        return draft_metrics.summary(db, now() - timedelta(days=2), now())
+        return draft_metrics.summary(db, now() - timedelta(days=2), now(), include_demo=True)
 
 
 def metric(rows, name, version='A'):
@@ -95,7 +95,13 @@ def test_variant_b_leaves_unstated_fields_empty_and_uses_contrastive_prompt(monk
 
     def chat(prompt, payload, settings):
         prompts.append(prompt)
-        return services.parse_local(payload['query']).model_dump(mode='json')
+        parsed = services.parse_local(payload['query'])
+        return {'category': parsed.category,
+                'max_price': float(parsed.max_price) if parsed.max_price is not None else None,
+                'campus': parsed.campus,
+                'condition_grade': parsed.condition_grade,
+                'conditions': [{'role': 'required', 'term': term, 'quote': term}
+                               for term in parsed.keywords]}
 
     monkeypatch.setattr(services, 'chat_json', chat)
     remote = Settings(ai_mode='remote', deepseek_key='test')
@@ -157,7 +163,7 @@ def test_closed_24h_cohort_and_immature_attempts_are_separate(client, app):
                 record_event(db, actor, 'item_parse', 'published', attempt, 'B', {'fields': {}, 'supplemented': []},
                              created_at=start + timedelta(hours=delay))
     with app.state.session_factory() as db:
-        row = metric(draft_metrics.summary(db, until - timedelta(days=2), until),
+        row = metric(draft_metrics.summary(db, until - timedelta(days=2), until, include_demo=True),
                      '从识别到发布用时（24 小时内中位数）', 'B')
     assert (row['denominator'], row['value']) == (2, 12.5 * 3600)
     assert (row['matured'], row['matured_published']) == (3, 1)

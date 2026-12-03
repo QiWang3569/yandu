@@ -5,13 +5,14 @@ from collections import Counter
 from copy import copy
 from datetime import datetime, timedelta
 
-from sqlalchemy import DateTime, Float, ForeignKey, Index, Integer, JSON, String, UniqueConstraint, func, or_, select
+from sqlalchemy import DateTime, Float, ForeignKey, Index, Integer, JSON, String, UniqueConstraint, func, or_, select, true
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Mapped, defer, load_only, mapped_column
 
 from .models import ActionLog, Base, Intent, Item, MatchJob, Wanted, now, uid
 from .search import item_snapshot, matches_hard_constraints
 from .services import embed, keyword_coverage
+from .telemetry import metrics_actor_scope
 
 
 class RecallRound(Base):
@@ -229,11 +230,18 @@ def shadow_loop(factory, settings, stopping):
             stopping.wait(2)
 
 
-def summary(db, since, until):
+def metrics_intent_scope(intent_id, include_demo):
+    if include_demo:
+        return true()
+    return select(Intent.id).where(Intent.id == intent_id, Intent.buyer_id.not_like('demo-%')).exists()
+
+
+def summary(db, since, until, *, include_demo=False):
     pairs = db.execute(select(RecallSelection, RecallRound).outerjoin(RecallRound, RecallRound.id == RecallSelection.round_id)
                        .options(load_only(RecallRound.id, RecallRound.served_ids, RecallRound.keyword_ids,
                                           RecallRound.vector_ids, RecallRound.shadow_status))
-                       .where(RecallSelection.selected_at >= since, RecallSelection.selected_at < until)).all()
+                       .where(metrics_intent_scope(RecallSelection.intent_id, include_demo),
+                              RecallSelection.selected_at >= since, RecallSelection.selected_at < until)).all()
     counts = Counter()
     for pair, batch in pairs:
         if pair.status != 'eligible' or batch is None:
@@ -249,7 +257,8 @@ def summary(db, since, until):
             counts['vector_miss'] += pair.item_id not in batch.vector_ids
 
     closed_events = db.execute(select(ActionLog.action, ActionLog.target_id, ActionLog.detail)
-                               .where(ActionLog.action.in_(['intent.fulfilled', 'intent.complete', 'wanted.complete']),
+                               .where(metrics_actor_scope(ActionLog.actor_id, include_demo),
+                                      ActionLog.action.in_(['intent.fulfilled', 'intent.complete', 'wanted.complete']),
                                       ActionLog.created_at >= since, ActionLog.created_at < until)).all()
     wanted_ids = {event.target_id for event in closed_events if event.action == 'wanted.complete'}
     wanted_intents = dict(db.execute(select(Wanted.id, Wanted.intent_id).where(Wanted.id.in_(wanted_ids))).all()) if wanted_ids else {}
@@ -277,8 +286,10 @@ def summary(db, since, until):
         rows.append(row(label, '全部', counts[key]))
     rows.insert(0, row('已选商品中未进入候选的占比', '线上全部可核配对', counts['served_miss'], counts['served_count']))
     rows.append(row('结束任务中明确关联商品的占比', '全部', len(linked), len(closed)))
-    failed = db.scalar(select(func.count(RecallRound.id)).where(RecallRound.review_status.in_(['failed', 'interrupted']),
-                       RecallRound.captured_at >= since, RecallRound.captured_at < until))
+    failed = db.scalar(select(func.count(RecallRound.id)).where(
+        metrics_intent_scope(RecallRound.intent_id, include_demo),
+        RecallRound.review_status.in_(['failed', 'interrupted']),
+        RecallRound.captured_at >= since, RecallRound.captured_at < until))
     if failed:
         rows.append(dict(module='候选商品精筛', metric='精筛失败轮次', variant='全部', numerator=failed,
                          denominator=None, value=failed, unit='轮'))

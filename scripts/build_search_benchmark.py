@@ -72,17 +72,18 @@ ITEMS = [
 ]
 
 
-def main():
+def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--output', default=str(ROOT / 'evals/search_benchmark'))
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     out = Path(args.output)
     if out.exists() and any(out.iterdir()):
         parser.error('Output must be empty; existing benchmark versions are immutable')
     cases = []
 
-    def add(slice_name, query, category, keywords, relevant, *, price=None, campus=4,
-            excluded=(), preferred=(), clarification=False, applicable=True, around=False, condition=None):
+    def add(slice_name, query, category, keywords, relevant, *, price=None, min_price=None, campus=4,
+            excluded=(), preferred=(), preferred_ids=(), clarification=False, applicable=True,
+            around=False, condition=None, rationale=None):
         index = sum('slice:' + slice_name in c['tags'] for c in cases) + 1
         cid = f'search-{slice_name}-{index:02}'
         oracle = dict(category=CATS[category] if category is not None else None, max_price=price,
@@ -95,15 +96,20 @@ def main():
         # Accepted spelling variants preserve the same concept, never broaden item types.
         synonyms = {'高数教材':['高等数学教材'], 'Pocket 3':['Pocket3','大疆Pocket 3','大疆Pocket3'],
                     'GPW二代':['GPW二代鼠标','罗技GPW二代','GPW2'], 'MacBook Air':['MacBook Air电脑'],
-                    'USB-C扩展坞':['Type-C扩展坞'], '鞋子':['鞋'], '车锁':['带车锁']}
+                    'USB-C扩展坞':['Type-C扩展坞'], '鞋子':['鞋'], '车锁':['带车锁'],
+                    '鼠标':['滑鼠','mouse'], '自行车':['单车'], '静音':['无声']}
         for groups in expected['sets'].values():
             for group in groups:
                 group.extend(synonyms.get(group[0], []))
         case = dict(id=cid, task='smart_search', enabled=True, split='dev', family=cid,
             tags=['campus-search', 'slice:' + slice_name], source='synthetic-campus-v1; authored before model evaluation',
-            rationale='按查询语义与固定商品描述独立预标注；型号和配件不泛化，软偏好不作硬过滤。待团队交叉复核。',
+            rationale=rationale or '按查询语义与固定商品描述独立预标注；型号和配件不泛化，软偏好不作硬过滤。待团队交叉复核。',
             label_status='draft', input={'text': query}, expected={'parse': expected, 'oracle_intent': oracle,
             'relevant_item_ids': relevant.split() if relevant else [], 'retrieval_applicable': applicable, 'around_price': around})
+        if min_price is not None:
+            case['expected']['min_price'] = min_price
+        if preferred_ids:
+            case['expected']['preferred_item_ids'] = list(preferred_ids)
         cases.append(case)
         return case
 
@@ -137,17 +143,18 @@ def main():
     add('negation','300以内键盘，不要无线',1,'键盘','d06',price=300,excluded=['无线'])
     add('negation','400以内鼠标，不要游戏鼠标，不接受双击',1,'鼠标','m01 m02 m04 m05 m06 m07',price=400,excluded=['游戏鼠标','双击'])
     add('negation','100以内鞋子，不要白色',4,'鞋子','s06',price=100,excluded=['白色'])
-    add('preference','万柳500以内自行车，最好带车锁',2,'自行车','s01 s02',price=500,campus=1,preferred=['车锁'])
+    add('preference','万柳500以内自行车，最好带车锁',2,'自行车','s01 s02',price=500,campus=1,preferred=['车锁'],preferred_ids=['s02'])
     add('preference','万柳500以内带车锁自行车',2,'自行车|车锁','s02',price=500,campus=1)
-    add('preference','400以内鼠标，最好静音',1,'鼠标','m01 m02 m03 m04 m05 m06 m07 m08 d05',price=400,preferred=['静音'])
+    add('preference','400以内鼠标，最好静音',1,'鼠标','m01 m02 m03 m04 m05 m06 m07 m08 d05',price=400,preferred=['静音'],preferred_ids=['m01','m02','m04','m07'])
     add('preference','400以内静音鼠标',1,'鼠标|静音','m01 m02 m04 m07',price=400)
-    add('preference','100以内台灯，优先LED',3,'台灯','h01 h02',price=100,preferred=['LED'])
+    add('preference','100以内台灯，优先LED',3,'台灯','h01 h02',price=100,preferred=['LED'],preferred_ids=['h02'])
     add('preference','100以内LED台灯',3,'台灯|LED','h02',price=100)
-    add('preference','200以内耳机，最好降噪',1,'耳机','d08 d09',price=200,preferred=['降噪'])
+    add('preference','200以内耳机，最好降噪',1,'耳机','d08 d09',price=200,preferred=['降噪'],preferred_ids=['d08'])
     add('preference','200以内降噪耳机',1,'耳机|降噪','d08',price=200)
-    add('preference','100以内鞋子，最好白色',4,'鞋子','s06 f06',price=100,preferred=['白色'])
+    add('preference','100以内鞋子，最好白色',4,'鞋子','s06 f06',price=100,preferred=['白色'],preferred_ids=['f06'])
     add('preference','100以内白色鞋子',4,'鞋子|白色','f06',price=100)
-    add('price','两百多买鼠标',1,'鼠标','m01 m02 m05 m07 m08',price=200,around=True)
+    add('price','两百多买鼠标',1,'鼠标','m03 m06 m07',price=300,min_price=200,
+        rationale='按项目确定的价位段筛选，200至300元均可，包含两端。')
     add('price','1.5k以内笔记本电脑',1,'笔记本电脑','d01',price=1500)
     add('price','50块上下台灯',3,'台灯','h01 h02',price=50,around=True)
     add('price','免费送的数据线',1,'数据线','x04',price=0)

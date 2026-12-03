@@ -181,6 +181,23 @@ def test_report_outputs_preserve_results_and_escape_markdown(tmp_path):
     assert "field\\|value next" in (tmp_path / "report.md").read_text(encoding="utf-8")
 
 
+@pytest.mark.parametrize("field", ["min_price", "preference_order"])
+def test_search_check_regression_survives_unchanged_aggregate_score(tmp_path, field):
+    config = manifest(models=("model-a",))
+    config["models"][0]["tasks"] = ["smart_search"]
+    config["cases"][0]["task"] = "smart_search"
+    old = row(passed=False)
+    old["task"] = "smart_search"
+    old["score"].update(score=.5, checks=[{"field": field, "passed": True}, {"field": "category", "passed": False}])
+    new = copy.deepcopy(old)
+    new["score"]["checks"] = [{"field": field, "passed": False}, {"field": "category", "passed": True}]
+    save_run(tmp_path / "old", [old], config)
+    save_run(tmp_path / "new", [new], config)
+    result = compare_runs(tmp_path / "old", tmp_path / "new", tmp_path / "comparison")
+    assert result["has_regressions"] and not result["regressions"] and not result["score_regressions"]
+    assert [r["field"] for r in result["search_check_regressions"]] == [field]
+
+
 def test_regression_compares_only_unchanged_cases_and_lists_dataset_changes(tmp_path):
     old_config = manifest(("stable", "removed", "changed"), ("model-a",))
     new_config = manifest(("stable", "added", "changed"), ("model-a",))

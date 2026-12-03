@@ -26,7 +26,8 @@
       "sets": {
         "keywords": [
           [
-            "自行车"
+            "自行车",
+            "单车"
           ]
         ],
         "excluded_keywords": [],
@@ -58,6 +59,9 @@
       "s02"
     ],
     "retrieval_applicable": true,
-    "around_price": false
+    "around_price": false,
+    "preferred_item_ids": [
+      "s02"
+    ]
   }
 }
