@@ -72,6 +72,10 @@ python scripts/run_model_eval.py compare --baseline evals/baselines/search-v1.3 
 
 评分器版本为 `1.3.0`。1.2 的存档保留当时的价格标注与排序评分方式；比较不同实现时，用同一套现行答案重新运行。CI 在 Linux/Windows 上运行原有本地规则基线和这组搜索基线，不调用付费模型。历史基线目录不覆盖。
 
+### 1.3 基线结果
+
+80 道搜索题按唯一查询计数，本地规则整例通过 19 道，注入预标解析的 Oracle 通过 58 道。两者都调用相同的商品筛选与排序代码。在 6 道标注优先商品的题目上，两者均通过 3 道排序检查；“两百多买鼠标”均未返回要求的价格下界。该轮使用本地固定商品库，每题各执行三次。[逐题结果和失败项](../evals/baselines/search-v1.3/report.md)
+
 ## 候选模型与选型
 
 `evals/models.search.json` 配置六个候选，以及 DeepSeek 思考模式开／关两个配置，总计七个远程配置。使用七牛统一入口及 `EVAL_QINIU_API_KEY` 环境变量，密钥不写入文件。模型 ID 已对照 2026-11-15 的 [七牛模型列表](https://api.qnaigc.com/v1/models)；豆包使用 `bytedance/doubao-seed-2-1-pro`。模型列入接口目录不代表所有解码参数均已实测，先做小样本兼容性检查，失败如实入表。价格没有沿用 PDF 未核实的数字。
