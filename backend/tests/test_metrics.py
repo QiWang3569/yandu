@@ -18,7 +18,8 @@ def test_prometheus_metrics_endpoint(client):
     assert 'yandu_total_registered_users' in body
     assert 'yandu_user_registrations_total' in body
     assert 'yandu_visitor_funnel_events_total' in body
-    assert 'yandu_anonymous_uv_rolling_1h' in body
+    counts = dict(line.split() for line in body.splitlines() if line.startswith('yandu_anonymous_uv_rolling_'))
+    assert counts['yandu_anonymous_uv_rolling_15m'] == counts['yandu_anonymous_uv_rolling_1h']
 
 
 def test_visitor_tracking_and_funnel(client):

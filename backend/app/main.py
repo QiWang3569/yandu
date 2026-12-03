@@ -25,6 +25,7 @@ from prometheus_fastapi_instrumentator import Instrumentator
 from prometheus_client import REGISTRY
 from prometheus_client.core import GaugeMetricFamily
 
+from .business_analytics import business_select, inquiry_metrics, session_counts, zombie_inventory
 from .config import ROOT, Settings
 from .feedback import register_feedback
 from .reminder_metrics import record_notice_open
@@ -102,8 +103,9 @@ visitor_tracker = VisitorTracker()
 class ActiveUsersCollector:
     _is_yandu_collector = True
 
-    def __init__(self, session_factory, tracker: VisitorTracker | None = None):
+    def __init__(self, session_factory, tracker: VisitorTracker | None = None, *, include_demo=False):
         self.session_factory = session_factory
+        self.select_rows = business_select(include_demo)
         self.tracker = tracker or visitor_tracker
 
     def collect(self):
@@ -112,11 +114,12 @@ class ActiveUsersCollector:
         gauge_total_users = GaugeMetricFamily('yandu_total_registered_users', 'Total registered users in DB', labels=['campus'])
         gauge_registrations = GaugeMetricFamily('yandu_user_registrations_total', 'Total user registrations in DB', labels=['campus'])
         gauge_funnel = GaugeMetricFamily('yandu_visitor_funnel_events_total', 'Visitor progression events total', labels=['stage'])
-        gauge_anon_uv = GaugeMetricFamily('yandu_anonymous_uv_rolling_1h', 'Estimated unique anonymous visitors in the last 1 hour', labels=[])
+        gauge_anon_uv = GaugeMetricFamily('yandu_anonymous_uv_rolling_15m', 'Estimated unique anonymous visitors in the last 15 minutes', labels=[])
+        legacy_anon_uv = GaugeMetricFamily('yandu_anonymous_uv_rolling_1h', 'Deprecated alias for yandu_anonymous_uv_rolling_15m (15-minute window)', labels=[])
         gauge_first_inquiry = GaugeMetricFamily('yandu_first_inquiry_rate_72h_pct', 'Percentage of recent items receiving inquiry in 72h', labels=[])
         gauge_zombie = GaugeMetricFamily('yandu_zombie_listing_rate_pct', 'Percentage of active items >14d with 0 inquiries', labels=[])
         gauge_dwell = GaugeMetricFamily('yandu_page_dwell_seconds_total', 'Total dwell time in seconds per page', labels=['page'])
-        gauge_gmv = GaugeMetricFamily('yandu_total_gmv_yuan', 'Total GMV in RMB for sold items', labels=[])
+        gauge_gmv = GaugeMetricFamily('yandu_total_gmv_yuan', 'Sum of listed prices in CNY for items currently marked sold', labels=[])
 
         first_inquiry_pct = 0.0
         zombie_pct = 0.0
@@ -125,10 +128,11 @@ class ActiveUsersCollector:
 
         try:
             with self.session_factory() as db:
-                users_count = db.query(func.count(distinct(LoginSession.user_id))).filter(LoginSession.expires_at > now()).scalar() or 0
-                sessions_count = db.query(func.count(LoginSession.token_hash)).filter(LoginSession.expires_at > now()).scalar() or 0
-
-                campus_rows = db.query(User.campus, func.count(User.id)).group_by(User.campus).all()
+                at = now()
+                users_count, sessions_count = session_counts(db, self.select_rows, at)
+                campus_rows = db.execute(
+                    self.select_rows(User.campus, func.count(User.id)).group_by(User.campus)
+                ).all()
                 for campus, count in campus_rows:
                     gauge_total_users.add_metric([campus or 'unknown'], float(count))
                     gauge_registrations.add_metric([campus or 'unknown'], float(count))
@@ -144,31 +148,14 @@ class ActiveUsersCollector:
                 for stage_label, event_name in stage_map:
                     gauge_funnel.add_metric([stage_label], float(funnel_counts.get(event_name, 0)))
 
-                # GMV total
-                gmv_cents = db.scalar(select(func.sum(Item.price_cents)).where(Item.status == 'SOLD')) or 0
+                gmv_cents = db.scalar(self.select_rows(func.sum(Item.price_cents)).where(Item.status == 'SOLD')) or 0
                 total_gmv_yuan = round(gmv_cents / 100, 2)
-
-                # 72h first inquiry rate
-                thirty_d = now() - timedelta(days=30)
-                recent_items = db.scalars(select(Item).where(Item.created_at >= thirty_d)).all()
-                if recent_items:
-                    conv_items = set(db.scalars(
-                        select(Conversation.item_id)
-                        .where(Conversation.created_at <= Item.created_at + timedelta(hours=72))
-                        .join(Item, Item.id == Conversation.item_id)
-                        .where(Item.created_at >= thirty_d)
-                    ).all())
-                    first_inquiry_pct = round(len(conv_items) / len(recent_items) * 100, 1)
-
-                # Zombie inventory rate (>14d active with 0 convs)
-                fourteen_d = now() - timedelta(days=14)
-                older_items = db.scalars(select(Item.id).where(Item.status == 'ACTIVE', Item.created_at <= fourteen_d)).all()
-                if older_items:
-                    conv_ids = set(db.scalars(select(distinct(Conversation.item_id)).where(Conversation.item_id.in_(older_items))).all())
-                    zombie_pct = round((len(older_items) - len(conv_ids)) / len(older_items) * 100, 1)
-
-                # Page dwell totals
-                dwell_totals = db.execute(select(PageDwellLog.page, func.sum(PageDwellLog.duration_seconds)).group_by(PageDwellLog.page)).all()
+                first_inquiry_pct, _ = inquiry_metrics(db, self.select_rows, at)
+                _, zombie_pct = zombie_inventory(db, self.select_rows, at)
+                dwell_totals = db.execute(
+                    self.select_rows(PageDwellLog.page, func.sum(PageDwellLog.duration_seconds))
+                    .group_by(PageDwellLog.page)
+                ).all()
 
         except Exception:
             users_count = 0
@@ -176,7 +163,9 @@ class ActiveUsersCollector:
 
         gauge_users.add_metric([], float(users_count))
         gauge_sessions.add_metric([], float(sessions_count))
-        gauge_anon_uv.add_metric([], float(self.tracker.get_rolling_uv()))
+        anonymous_visitors = float(self.tracker.get_rolling_uv())
+        gauge_anon_uv.add_metric([], anonymous_visitors)
+        legacy_anon_uv.add_metric([], anonymous_visitors)
         gauge_first_inquiry.add_metric([], float(first_inquiry_pct))
         gauge_zombie.add_metric([], float(zombie_pct))
         gauge_gmv.add_metric([], float(total_gmv_yuan))
@@ -189,6 +178,7 @@ class ActiveUsersCollector:
         yield gauge_registrations
         yield gauge_funnel
         yield gauge_anon_uv
+        yield legacy_anon_uv
         yield gauge_first_inquiry
         yield gauge_zombie
         yield gauge_gmv
@@ -285,7 +275,8 @@ def create_app(settings: Settings | None = None):
     for collector in list(getattr(REGISTRY, '_collector_to_names', {}).keys()):
         if getattr(collector, '_is_yandu_collector', False):
             REGISTRY.unregister(collector)
-    REGISTRY.register(ActiveUsersCollector(factory))
+    REGISTRY.register(ActiveUsersCollector(factory, include_demo=settings.demo_mode))
+    select_business = business_select(settings.demo_mode)
 
     @app.middleware('http')
     async def mutation_origin_guard(request: Request, call_next):
@@ -366,13 +357,15 @@ def create_app(settings: Settings | None = None):
         with factory() as db:
             yield db
 
-    def current_user(request: Request, db: Session = Depends(get_db)):
-        token = request.cookies.get('yandu_session', '')
+    def session_user(db: Session, token: str):
         session = db.get(LoginSession, hashlib.sha256(token.encode()).hexdigest()) if token else None
         if (not session or session.expires_at <= now() or session.created_at + SESSION_MAX_AGE <= now()
                 or (not settings.demo_mode and session.user_id.startswith('demo-'))):
             return None
         return db.get(User, session.user_id)
+
+    def current_user(request: Request, db: Session = Depends(get_db)):
+        return session_user(db, request.cookies.get('yandu_session', ''))
 
     def require_user(user: User | None = Depends(current_user)):
         if not user:
@@ -478,7 +471,7 @@ def create_app(settings: Settings | None = None):
                 'demo_mode': settings.demo_mode, 'ai_mode': settings.ai_mode, 'embedding_mode': settings.embedding_mode,
                 'email_auth_ready': settings.email_auth_ready,
                 'vision_enabled': settings.vision_enabled,
-                'active_items': db.scalar(select(func.count()).select_from(Item).where(Item.status == 'ACTIVE'))}
+                'active_items': db.scalar(select_business(func.count(Item.id)).where(Item.status == 'ACTIVE'))}
 
     @app.get('/api/v1/announcements')
     def announcements(db: Session = Depends(get_db)):
@@ -1926,7 +1919,7 @@ def create_app(settings: Settings | None = None):
     def admin_user_growth(days: int = 30, db: Session = Depends(get_db), user: User = Depends(require_admin)):
         since = now() - timedelta(days=days)
         daily_stats = db.execute(
-            select(
+            select_business(
                 func.date(User.created_at).label('date'),
                 func.count(User.id).label('new_users')
             )
@@ -1935,8 +1928,8 @@ def create_app(settings: Settings | None = None):
             .order_by('date')
         ).all()
 
-        base_count = db.scalar(select(func.count(User.id)).where(User.created_at < since)) or 0
-        total_users = db.scalar(select(func.count(User.id))) or 0
+        base_count = db.scalar(select_business(func.count(User.id)).where(User.created_at < since)) or 0
+        total_users = db.scalar(select_business(func.count(User.id))) or 0
         cumulative = base_count
         trend = []
         for r in daily_stats:
@@ -1947,6 +1940,7 @@ def create_app(settings: Settings | None = None):
                 'cumulative_users': cumulative
             })
         return {
+            'includes_demo_data': settings.demo_mode,
             'total_users': total_users,
             'base_count': base_count,
             'trend': trend
@@ -1993,14 +1987,11 @@ def create_app(settings: Settings | None = None):
     @app.post('/api/v1/analytics/dwell')
     def record_dwell_time(data: DwellReport, request: Request, db: Session = Depends(get_db)):
         vid = request.cookies.get('yandu_vid') or request.headers.get('x-visitor-id') or uid()[:32]
-        user_id = None
-        auth = request.headers.get('authorization')
-        if auth and auth.startswith('Bearer '):
-            token = auth.split(' ', 1)[1]
-            token_hash = hashlib.sha256(token.encode('utf-8')).hexdigest()
-            session_obj = db.scalar(select(LoginSession).where(LoginSession.token_hash == token_hash, LoginSession.expires_at > now()))
-            if session_obj:
-                user_id = session_obj.user_id
+        auth = request.headers.get('authorization', '')
+        if auth.startswith('Bearer '):
+            user = session_user(db, auth.removeprefix('Bearer '))
+        else:
+            user = current_user(request, db)
 
         target_item_id = data.item_id
         if target_item_id:
@@ -2010,7 +2001,7 @@ def create_app(settings: Settings | None = None):
 
         log_entry = PageDwellLog(
             vid=vid,
-            user_id=user_id,
+            user_id=user.id if user else None,
             page=data.page,
             item_id=target_item_id,
             duration_seconds=data.duration_seconds
@@ -2021,32 +2012,32 @@ def create_app(settings: Settings | None = None):
 
     @app.get('/api/v1/admin/analytics/business-overview')
     def admin_business_overview(db: Session = Depends(get_db), user: User = Depends(require_admin)):
-        active_users = db.query(func.count(distinct(LoginSession.user_id))).filter(LoginSession.expires_at > now()).scalar() or 0
-        active_sessions = db.query(func.count(LoginSession.token_hash)).filter(LoginSession.expires_at > now()).scalar() or 0
+        at = now()
+        active_users, active_sessions = session_counts(db, select_business, at)
         rolling_anon_uv = visitor_tracker.get_rolling_uv()
 
-        total_items = db.scalar(select(func.count(Item.id))) or 0
-        sold_items = db.scalar(select(func.count(Item.id)).where(Item.status == 'SOLD')) or 0
-        active_items = db.scalar(select(func.count(Item.id)).where(Item.status == 'ACTIVE')) or 0
-        active_demands = (db.scalar(select(func.count(Intent.id)).where(Intent.status == 'ACTIVE')) or 0) + \
-                         (db.scalar(select(func.count(Wanted.id)).where(Wanted.status == 'ACTIVE')) or 0)
+        total_items = db.scalar(select_business(func.count(Item.id))) or 0
+        sold_items = db.scalar(select_business(func.count(Item.id)).where(Item.status == 'SOLD')) or 0
+        active_items = db.scalar(select_business(func.count(Item.id)).where(Item.status == 'ACTIVE')) or 0
+        active_demands = (db.scalar(select_business(func.count(Intent.id)).where(Intent.status == 'ACTIVE')) or 0) + \
+                         (db.scalar(select_business(func.count(Wanted.id)).where(Wanted.status == 'ACTIVE')) or 0)
 
         sell_through_rate = round(sold_items / (total_items or 1) * 100, 1)
         supply_demand_ratio = round(active_items / (active_demands or 1), 2)
 
-        total_gmv_cents = db.scalar(select(func.sum(Item.price_cents)).where(Item.status == 'SOLD')) or 0
+        total_gmv_cents = db.scalar(select_business(func.sum(Item.price_cents)).where(Item.status == 'SOLD')) or 0
         total_gmv_yuan = round(total_gmv_cents / 100, 2)
         avg_order_value_yuan = round((total_gmv_cents / (sold_items or 1)) / 100, 2) if sold_items else 0.0
 
-        thirty_days_ago = now() - timedelta(days=30)
+        thirty_days_ago = at - timedelta(days=30)
         recent_30d_gmv_cents = db.scalar(
-            select(func.sum(Item.price_cents))
+            select_business(func.sum(Item.price_cents))
             .where(Item.status == 'SOLD', Item.created_at >= thirty_days_ago)
         ) or 0
         recent_30d_gmv_yuan = round(recent_30d_gmv_cents / 100, 2)
 
         cat_stats = db.execute(
-            select(
+            select_business(
                 Item.category,
                 func.count(Item.id).label('total'),
                 func.count(case((Item.status == 'SOLD', 1))).label('sold'),
@@ -2067,7 +2058,7 @@ def create_app(settings: Settings | None = None):
         ]
 
         confirmed_deals = db.execute(
-            select(Item.created_at, func.min(ActionLog.created_at))
+            select_business(Item.created_at, func.min(ActionLog.created_at))
             .join(Conversation, Conversation.item_id == Item.id)
             .join(ActionLog, and_(ActionLog.target_id == Conversation.id, ActionLog.action == 'deal.confirm'))
             .where(Conversation.deal_status == 'CONFIRMED', ActionLog.created_at >= Item.created_at)
@@ -2076,69 +2067,18 @@ def create_app(settings: Settings | None = None):
         diffs = [(confirmed - listed).total_seconds() for listed, confirmed in confirmed_deals]
         avg_days = round(sum(diffs) / len(diffs) / 86400, 1) if diffs else None
 
-        # 1. 72h 初次咨询率 (72h First Inquiry Rate) & 平均初次咨询用时
-        thirty_days_ago = now() - timedelta(days=30)
-        recent_items = db.scalars(select(Item).where(Item.created_at >= thirty_days_ago)).all()
-        recent_items_count = len(recent_items)
-        if recent_items_count > 0:
-            first_conv_rows = db.execute(
-                select(Conversation.item_id, func.min(Conversation.created_at).label('first_conv_at'))
-                .join(Item, Item.id == Conversation.item_id)
-                .where(Item.created_at >= thirty_days_ago)
-                .group_by(Conversation.item_id)
-            ).all()
-            first_conv_map = {r.item_id: r.first_conv_at for r in first_conv_rows}
-            inquired_72h_count = 0
-            hours_list = []
-            for it in recent_items:
-                fc_at = first_conv_map.get(it.id)
-                if fc_at:
-                    diff_hours = (fc_at - it.created_at).total_seconds() / 3600.0
-                    if 0 <= diff_hours <= 72.0:
-                        inquired_72h_count += 1
-                    if diff_hours >= 0:
-                        hours_list.append(diff_hours)
-            inquiry_rate_72h = round(inquired_72h_count / recent_items_count * 100, 1)
-            avg_hours_to_inquiry = round(sum(hours_list) / len(hours_list), 1) if hours_list else 0.0
-        else:
-            inquiry_rate_72h = 0.0
-            avg_hours_to_inquiry = 0.0
-
-        # 2. 死库存率 (Zombie Inventory Rate: active > 14 days with 0 conversations)
-        fourteen_days_ago = now() - timedelta(days=14)
-        older_active_items = db.scalars(
-            select(Item).where(Item.status == 'ACTIVE', Item.created_at <= fourteen_days_ago)
-        ).all()
-        older_active_count = len(older_active_items)
-        if older_active_count > 0:
-            older_ids = [it.id for it in older_active_items]
-            conv_item_ids = set(
-                db.scalars(
-                    select(distinct(Conversation.item_id)).where(Conversation.item_id.in_(older_ids))
-                ).all()
-            )
-            zombie_items = [it for it in older_active_items if it.id not in conv_item_ids]
-            zombie_count = len(zombie_items)
-            zombie_rate = round(zombie_count / older_active_count * 100, 1)
-            top_zombies = [
-                {
-                    'id': z.id,
-                    'title': z.title,
-                    'price_cents': z.price_cents,
-                    'category': z.category or '未分类',
-                    'days_listed': max(14, int((now() - z.created_at).total_seconds() / 86400))
-                }
-                for z in zombie_items[:5]
-            ]
-        else:
-            zombie_count = 0
-            zombie_rate = 0.0
-            top_zombies = []
+        inquiry_rate_72h, avg_hours_to_inquiry = inquiry_metrics(db, select_business, at)
+        zombie_items, zombie_rate = zombie_inventory(db, select_business, at)
+        top_zombies = [
+            {'id': item.id, 'title': item.title, 'price_cents': item.price_cents,
+             'category': item.category or '未分类', 'days_listed': (at - item.created_at).days}
+            for item in zombie_items[:5]
+        ]
 
         # 3. 核心品类 7 天动销率 (7-day Category STR)
-        seven_days_ago = now() - timedelta(days=7)
+        seven_days_ago = at - timedelta(days=7)
         cat_7d_stats = db.execute(
-            select(
+            select_business(
                 Item.category,
                 func.count(Item.id).label('total_7d'),
                 func.count(case((Item.status == 'SOLD', 1))).label('sold_7d')
@@ -2155,7 +2095,7 @@ def create_app(settings: Settings | None = None):
 
         # 4. 页面停留时长与商品微观洞察 (Dwell Distribution & Hesitation Matrix)
         page_dwell_rows = db.execute(
-            select(
+            select_business(
                 PageDwellLog.page,
                 func.count(PageDwellLog.id).label('views'),
                 func.avg(PageDwellLog.duration_seconds).label('avg_seconds'),
@@ -2175,7 +2115,7 @@ def create_app(settings: Settings | None = None):
         ]
 
         hesitation_rows = db.execute(
-            select(
+            select_business(
                 Item.id,
                 Item.title,
                 Item.price_cents,
@@ -2193,7 +2133,7 @@ def create_app(settings: Settings | None = None):
 
         hesitation_items = []
         for hr in hesitation_rows:
-            conv_count = db.scalar(select(func.count(Conversation.id)).where(Conversation.item_id == hr.id)) or 0
+            conv_count = db.scalar(select_business(func.count(Conversation.id)).where(Conversation.item_id == hr.id)) or 0
             if conv_count == 0:
                 hesitation_items.append({
                     'id': hr.id,
@@ -2206,16 +2146,16 @@ def create_app(settings: Settings | None = None):
                     'diagnosis': '买家停留较久但未发起私聊，建议引导卖家降价或补全细节'
                 })
 
-        total_notifications = db.scalar(select(func.count(Notification.id))) or 0
+        total_notifications = db.scalar(select_business(func.count(Notification.id))) or 0
         chat_conversions = db.scalar(
-            select(func.count(distinct(Notification.id)))
+            select_business(func.count(distinct(Notification.id)))
             .select_from(Notification)
             .join(Conversation, (Conversation.item_id == Notification.item_id) & (Conversation.buyer_id == Notification.buyer_id))
         ) or 0
         push_to_chat_cvr = round(chat_conversions / (total_notifications or 1) * 100, 1)
 
         attributed_deals = db.scalar(
-            select(func.count(distinct(Item.id)))
+            select_business(func.count(distinct(Item.id)))
             .select_from(Item)
             .join(Notification, Notification.item_id == Item.id)
             .join(Conversation, (Conversation.item_id == Item.id) & (Conversation.buyer_id == Notification.buyer_id) & (Conversation.deal_status.in_(['SOLD', 'CONFIRMED'])))
@@ -2223,18 +2163,19 @@ def create_app(settings: Settings | None = None):
         ) or 0
         agent_deal_rate = round(attributed_deals / (sold_items or 1) * 100, 1) if sold_items else 0.0
 
-        total_drafts = db.scalar(select(func.count(ItemDraft.id))) or 0
+        total_drafts = db.scalar(select_business(func.count(ItemDraft.id))) or 0
         draft_abandonment = round(total_drafts / (total_drafts + total_items or 1) * 100, 1)
 
-        total_convs = db.scalar(select(func.count(Conversation.id))) or 0
+        total_convs = db.scalar(select_business(func.count(Conversation.id))) or 0
         convs_with_reply = db.scalar(
-            select(func.count(distinct(ChatMessage.conversation_id)))
+            select_business(func.count(distinct(ChatMessage.conversation_id)))
             .where(ChatMessage.sender_id != Conversation.buyer_id)
             .join(Conversation, Conversation.id == ChatMessage.conversation_id)
         ) or 0
         reply_rate = round(convs_with_reply / (total_convs or 1) * 100, 1)
 
         return {
+            'includes_demo_data': settings.demo_mode,
             'realtime': {
                 'active_online_users': active_users,
                 'active_sessions': active_sessions,
@@ -2255,7 +2196,7 @@ def create_app(settings: Settings | None = None):
                 'categories': categories,
                 'first_inquiry_rate_72h_pct': inquiry_rate_72h,
                 'avg_hours_to_first_inquiry': avg_hours_to_inquiry,
-                'zombie_items_count': zombie_count,
+                'zombie_items_count': len(zombie_items),
                 'zombie_rate_pct': zombie_rate,
                 'top_zombies': top_zombies,
             },

@@ -11,7 +11,7 @@ from evals.common import read_json, write_json
 from evals.diagnostics import aggregate_fields, consistency
 from evals.reporting import compare_runs, summarize, validate_policy
 from evals.scoring import score_case
-from evals.schema import validate_cases
+from evals.schema import Case, validate_cases
 from evals.search_eval import SearchContext, evaluate_relations, load_search_assets, semantic_intent
 from scripts.run_model_eval import main
 
@@ -52,6 +52,85 @@ def test_ranking_metrics_have_explicit_cutoff_and_empty_query_semantics(case):
     assert not score_case(case, result(case, ['x','x']))['passed']
     case['expected']['retrieval_applicable'] = False
     assert score_case(case, result(case, ['x']))['metrics']['recall_at_10'] is None
+
+
+def test_preference_order_requires_both_tiers_within_tier_permutations_allowed():
+    case = read_json(BENCHMARK / 'cases/search-preference-01.json')
+    case['expected'].update(relevant_item_ids=['p1', 'p2', 'r1', 'r2'], preferred_item_ids=['p1', 'p2'])
+    assert score_case(case, result(case, ['p2', 'p1', 'r2', 'r1']))['passed']
+    for ranking in (['p1', 'r1', 'p2', 'r2'], ['r1', 'r2', 'p1', 'p2'], ['p1', 'p2'], []):
+        score = score_case(case, result(case, ranking))
+        assert not score['passed']
+        assert not next(check['passed'] for check in score['checks'] if check['field'] == 'preference_order')
+
+
+@pytest.mark.parametrize('bad_ids', [[], ['s02', 's02'], ['s03'], ['s01', 's02']])
+def test_contradictory_preference_tiers_are_rejected(bad_ids):
+    case = read_json(BENCHMARK / 'cases/search-preference-01.json')
+    case['expected']['preferred_item_ids'] = bad_ids
+    with pytest.raises(ValueError, match='preferred_item_ids'):
+        Case.model_validate(case)
+
+
+def test_minimum_budget_is_scored_separately_from_parser_and_retrieval(case):
+    case['expected']['min_price'] = 1.01
+    output = result(case, case['expected']['relevant_item_ids'])
+    assert not score_case(case, output)['passed']
+    output['parsed']['min_price'] = '1.01'
+    assert score_case(case, output)['passed']
+    for wrong in (True, 'bad', 1.0, 1.011):
+        output['parsed']['min_price'] = wrong
+        assert not score_case(case, output)['passed']
+    case['expected']['min_price'] = case['expected']['oracle_intent']['max_price'] + 1
+    with pytest.raises(ValueError, match='min_price exceeds max_price'):
+        Case.model_validate(case)
+    case['expected']['min_price'] = '1.01'
+    with pytest.raises(ValueError, match='JSON number'):
+        Case.model_validate(case)
+
+
+def test_relevant_prices_are_validated_in_cents(case, tmp_path):
+    item_id = case['expected']['relevant_item_ids'][0]
+    case['expected']['relevant_item_ids'] = [item_id]
+    case['expected']['min_price'] = 9.99
+    case['expected']['oracle_intent']['max_price'] = 10.01
+    case['expected']['parse']['fields']['max_price'] = 10.01
+    catalog = read_json(BENCHMARK / 'catalog.json')
+    item = next(i for i in catalog['items'] if i['id'] == item_id)
+    path = tmp_path / 'catalog.json'
+    for cents in (999, 1001):
+        item['price_cents'] = cents
+        write_json(path, catalog)
+        load_search_assets([case], path)
+    for cents in (998, 1002):
+        item['price_cents'] = cents
+        write_json(path, catalog)
+        with pytest.raises(ValueError, match='outside its budget'):
+            load_search_assets([case], path)
+
+
+def test_relation_preflight_checks_gold_invariant_and_subset(case, tmp_path):
+    base = case
+    mutated = copy.deepcopy(case)
+    mutated['id'] = 'mutated'
+    item_ids = base['expected']['relevant_item_ids']
+    assert len(item_ids) >= 1
+    path = tmp_path / 'relations.json'
+    relation = dict(id='pair', base=base['id'], mutated=mutated['id'], rationale='grouped queries')
+    def check_relation(**attributes):
+        write_json(path, {'version': 1, 'relations': [{**relation, **attributes}]})
+        load_search_assets([base, mutated], BENCHMARK / 'catalog.json', path)
+
+    check_relation(relation='invariant')
+    mutated['expected']['relevant_item_ids'] = []
+    with pytest.raises(ValueError, match='invariant relation'):
+        check_relation(relation='invariant')
+    check_relation(relation='subset', forbidden_item_ids=item_ids)
+    mutated['expected']['relevant_item_ids'] = list(item_ids)
+    with pytest.raises(ValueError, match='subset relation'):
+        check_relation(relation='subset', forbidden_item_ids=item_ids)
+    with pytest.raises(ValueError, match='exceed relation budget'):
+        check_relation(relation='subset', max_price_cents=0)
 
 
 def test_per_field_and_set_metrics_include_invalid_predictions(case):

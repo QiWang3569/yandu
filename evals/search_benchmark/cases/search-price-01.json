@@ -9,7 +9,7 @@
     "slice:price"
   ],
   "source": "synthetic-campus-v1; authored before model evaluation",
-  "rationale": "按查询语义与固定商品描述独立预标注；型号和配件不泛化，软偏好不作硬过滤。待团队交叉复核。",
+  "rationale": "按项目确定的价位段筛选，200至300元均可，包含两端。",
   "label_status": "draft",
   "input": {
     "text": "两百多买鼠标"
@@ -18,14 +18,16 @@
     "parse": {
       "fields": {
         "category": "数码与影音",
-        "max_price": 200,
+        "max_price": 300,
         "campus": "不限校区",
         "condition_grade": null
       },
       "sets": {
         "keywords": [
           [
-            "鼠标"
+            "鼠标",
+            "滑鼠",
+            "mouse"
           ]
         ],
         "excluded_keywords": [],
@@ -35,7 +37,7 @@
     },
     "oracle_intent": {
       "category": "数码与影音",
-      "max_price": 200,
+      "max_price": 300,
       "campus": "不限校区",
       "condition_grade": null,
       "keywords": [
@@ -46,13 +48,12 @@
       "clarification": null
     },
     "relevant_item_ids": [
-      "m01",
-      "m02",
-      "m05",
-      "m07",
-      "m08"
+      "m03",
+      "m06",
+      "m07"
     ],
     "retrieval_applicable": true,
-    "around_price": true
+    "around_price": false,
+    "min_price": 200
   }
 }

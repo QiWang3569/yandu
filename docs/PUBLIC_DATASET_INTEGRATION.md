@@ -39,7 +39,7 @@ python scripts/import_public_eval.py products10k --csv data/public-eval/raw/prod
 - `label_status`：预标注使用 `draft`；团队复核后才改为 `reviewed`。
 - `split`、`enabled`：开发／保留集与是否执行。
 
-原文没有价格时可断言 `price: null`；校区、成色的业务默认值不是来源事实，若不评判应从 `expected.fields` 省略。文本 title、description 的事实完整性仍需人工核对。
+公开文案和合成商品题共用 `expected.fields` 和 `expected.sets`。原文没有价格时可断言 `price: null`；没有证据且不参与评分的校区或成色字段直接省略。新导入的商品题显式写出 `sets: {}` 表示不考标签，只有 `sets: {"tags": []}` 才要求输出空标签。原始图片和文案仍由本地素材包提供。
 
 图片标准答案示例（用于说明格式，并非原数据标签）：
 
@@ -53,6 +53,11 @@ python scripts/import_public_eval.py products10k --csv data/public-eval/raw/prod
 ```
 
 `status/category` 必须声明；类别未知可为 null。每组 `required_mentions` 是一个事实的可接受表述，在标题、描述、标签合并文本中做大小写与空白归一化后的包含匹配。`forbidden_mentions` 是指定词组检查，不是完整的幻觉检测器；否定表达和同义词可能影响匹配，必须人工复核。`uncertainty_required` 可省略。
+
+分类时先确认照片里的商品本身。以[首轮两条有分歧的图片](PUBLIC_DATASET_PILOT_REPORT.md#两条图片失败)为例：
+
+- 活络油可以辨认，但六类里没有明确对应项。当前预标注保留 `status: "ready"` 和 `category: null`，物品名称仍参与评分。
+- 积木巴士的商品主体是玩具，巴士造型不能作为归入“校园出行与运动”的依据。这条开发样例暂归“美妆服饰与周边”，与[固定搜索商品目录](../evals/search_benchmark/catalog.json)中同类商品一致。“周边”是否涵盖此类玩具仍待团队确认，标签保留 `draft`。
 
 ```powershell
 python scripts/import_public_eval.py build --package data/public-eval/images-v1
@@ -80,4 +85,4 @@ python scripts/run_model_eval.py run --cases data/public-eval/text-v1/cases --mo
 python scripts/run_model_eval.py compare --baseline test-results/images-v1 --current test-results/images-v2 --output test-results/images-regression --fail-on-regression
 ```
 
-图片首轮使用评分器 1.1.0；加入搜索评测后，当前评分器为 1.2.0，CI 使用 `evals/baselines/local-rules-v1.2` 和 `evals/baselines/search-v1.2`，旧版结果保留。默认 CI 运行框架测试、48 条原有用例及 80 条搜索用例校验和离线回归；不下载公开大数据包，也不调用付费接口。不同评分器版本的结果不能直接做回归比较，重跑公开数据时应建立 1.2 基线。图片小样本目前均为 draft/dev，选型策略没有新增已确认的视觉门槛，因此报告不产生正式模型推荐。
+图片首轮使用评分器 1.1.0；当前评测使用评分器 1.3.0，CI 使用 `evals/baselines/local-rules-v1.3` 和 `evals/baselines/search-v1.3`，旧版结果保留。默认 CI 运行框架测试、48 条原有用例及 80 条搜索用例校验和离线回归；不下载公开大数据包，也不调用付费接口。不同评分器版本的结果不能直接做回归比较，重跑公开数据时应建立 1.3 基线。图片小样本目前均为 draft/dev，选型策略没有新增已确认的视觉门槛，因此报告不产生正式模型推荐。

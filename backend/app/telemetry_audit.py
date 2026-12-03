@@ -5,14 +5,15 @@ import json
 
 from sqlalchemy import func, select
 
-from .recall_telemetry import RecallRound
+from .recall_telemetry import RecallRound, metrics_intent_scope
 
 
-def audit_csv(db, since, until, tasks):
+def audit_csv(db, since, until, tasks, *, include_demo=False):
     scope = (RecallRound.completed_at >= since, RecallRound.completed_at < until,
              RecallRound.scoped_item_id.is_(None))
-    task_ids = db.scalars(select(RecallRound.intent_id).where(*scope).group_by(
-        RecallRound.intent_id).order_by(func.random()).limit(tasks)).all()
+    task_ids = db.scalars(select(RecallRound.intent_id)
+                          .where(*scope, metrics_intent_scope(RecallRound.intent_id, include_demo))
+                          .group_by(RecallRound.intent_id).order_by(func.random()).limit(tasks)).all()
     buf = io.StringIO(newline='')
     writer = csv.writer(buf)
     writer.writerow(['任务编号', '条件版本', '轮次编号', '库存时间 UTC', '确认条件（价格单位为分）',

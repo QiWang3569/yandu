@@ -117,21 +117,29 @@ def build_cases(package):
     if annotations.get('samples_hash') != digest(samples['samples']):
         raise ValueError('Samples changed after annotation template was created')
     rows = {row['id']: row for row in samples['samples']}
+    if len(rows) != len(samples['samples']):
+        raise ValueError('Duplicate sample IDs in public-data package')
     labels = annotations.get('annotations', [])
     if len(labels) != len(rows) or {label['id'] for label in labels} != set(rows):
         raise ValueError('Annotations must cover every sample exactly once')
     cases = []
     for label in labels:
         row = rows[label['id']]
-        if not label.get('expected') or not label.get('rationale') or not label.get('annotator'):
+        if not label.get('expected') or any(
+            not isinstance(label.get(key), str) or not label[key].strip()
+            for key in ('rationale', 'annotator')
+        ):
             raise ValueError(f'{row["id"]}: expected, rationale and annotator must be filled before building')
         metadata = samples['metadata']
         case = dict(id=row['id'], task=row['task'], enabled=label['enabled'], split=label['split'],
                     family=row['family'], tags=['public-data', metadata['dataset']],
                     source=f"{metadata['source_url']} | {metadata['source_version']} | {row['source_id']} | sha256:{row['content_sha256']}",
-                    rationale=f"{label['rationale']} 标注者：{label['annotator']}。",
+                    rationale=f"{label['rationale'].strip()} 标注者：{label['annotator'].strip()}。",
                     label_status=label['label_status'], input=row['input'], expected=label['expected'])
-        cases.append(Case.model_validate(case).model_dump(mode='json'))
+        case = Case.model_validate(case).model_dump(mode='json')
+        if case['task'] == 'item_parse':
+            case['expected'].setdefault('sets', {})
+        cases.append(case)
     destination = package / 'cases'
     if destination.exists() and any(destination.iterdir()):
         raise ValueError('Cases directory must be empty; use a new version for changed annotations')

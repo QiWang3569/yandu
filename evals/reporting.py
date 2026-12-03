@@ -12,6 +12,8 @@ from datetime import datetime, timedelta, timezone
 from collections import Counter, defaultdict
 from pathlib import Path
 
+from .common import read_json, read_records
+
 
 VERDICTS = ("MATCH", "NO_MATCH", "UNCERTAIN")
 TASKS = {"intent_parse", "wanted_parse", "item_parse", "candidate_review", "vision_draft", "smart_search"}
@@ -413,9 +415,14 @@ def write_reports(output_dir, records, manifest, policy):
 
 def _read_run(directory):
     directory = Path(directory)
-    manifest = json.loads((directory / "manifest.json").read_text(encoding="utf-8-sig"))
-    rows = [json.loads(line) for line in (directory / "records.jsonl").read_text(encoding="utf-8-sig").splitlines() if line.strip()]
+    manifest = read_json(directory / "manifest.json")
+    rows = read_records(directory / "records.jsonl")
     return manifest, rows
+
+
+def _passed_search_checks(row):
+    return {check['field'] for check in (row.get('score') or {}).get('checks', [])
+            if check['field'] in ('min_price', 'preference_order') and check['passed'] is True}
 
 
 def compare_runs(baseline_dir, current_dir, output_dir):
@@ -469,7 +476,7 @@ def compare_runs(baseline_dir, current_dir, output_dir):
     if any(key not in old or key not in new for key in expected):
         raise ValueError("无法比较：共有用例存在缺失记录，不能静默排除失败或未运行样本")
     regressions, score_regressions, improvements, prompt_changes = [], [], [], []
-    ranking_regressions = []
+    ranking_regressions, search_check_regressions = [], []
     grouped = defaultdict(list)
     for key in sorted(expected):
         a, b = old[key], new[key]
@@ -485,6 +492,9 @@ def compare_runs(baseline_dir, current_dir, output_dir):
             new_metric = b.get('score', {}).get('metrics', {}).get(metric)
             if _number(old_metric) and _number(new_metric) and new_metric < old_metric - 1e-9:
                 ranking_regressions.append({**detail, 'metric': metric, 'before': old_metric, 'after': new_metric})
+        if key[2] == 'smart_search':
+            for field in sorted(_passed_search_checks(a) - _passed_search_checks(b)):
+                search_check_regressions.append({**detail, 'field': field})
         if not a_pass and b_pass:
             improvements.append(detail)
         if a.get("prompt_hash") != b.get("prompt_hash"):
@@ -501,7 +511,8 @@ def compare_runs(baseline_dir, current_dir, output_dir):
                   "changed_cases": changed, "regressions": regressions, "improvements": improvements,
                   "score_regressions": score_regressions,
                   "ranking_regressions": ranking_regressions, 'relation_regressions': relation_regressions,
-                  "has_regressions": bool(regressions or score_regressions or ranking_regressions or relation_regressions), "prompt_changes": prompt_changes,
+                  "search_check_regressions": search_check_regressions,
+                  "has_regressions": bool(regressions or score_regressions or ranking_regressions or relation_regressions or search_check_regressions), "prompt_changes": prompt_changes,
                   "policy_changed": baseline.get("policy_hash") != current.get("policy_hash"),
                   "groups": [{"model": key[0], "task": key[1], "split": key[2], "count": len(pairs),
                               "before_pass_rate": sum(a for a, _ in pairs) / len(pairs),
@@ -524,5 +535,9 @@ def compare_runs(baseline_dir, current_dir, output_dir):
     for title, cases in (("新增用例", comparison["added_cases"]), ("删除用例", comparison["removed_cases"]), ("修改用例", comparison["changed_cases"])):
         lines.extend(["", f"## {title}", "", ", ".join(f"`{_cell(cid)}`" for cid in cases) or "无。"])
     lines.extend(['', '## 排名与关系回归', '', f'排名指标下降 {len(ranking_regressions)} 条，蜕变关系退化 {len(relation_regressions)} 条；详细字段见 comparison.json。'])
+    if search_check_regressions:
+        lines += ['', '## 搜索断言退化', '']
+        lines.extend(f"- `{_cell(r['case_id'])}`／`{_cell(r['model'])}`／第 {r['repeat']} 次／`{r['field']}`"
+                     for r in search_check_regressions)
     (output_dir / "comparison.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
     return comparison

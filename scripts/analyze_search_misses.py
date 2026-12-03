@@ -11,7 +11,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / 'backend'))
 from evals.adapters import ParsedIntent  # Imports serving modules without loading .env.
-from evals.common import read_json, write_json
+from evals.common import read_json, read_records, write_json
 from evals.search_eval import SearchContext
 from app import search, services
 
@@ -26,7 +26,7 @@ def analyze(run, destination):
     cases = {c['id']: c for c in read_json(run / 'cases.json')}
     catalog = read_json(run / 'catalog.json')
     items = {i['id']: i for i in catalog['items']}
-    rows = [json.loads(line) for line in (run / 'records.jsonl').read_text(encoding='utf-8').splitlines()]
+    rows = read_records(run / 'records.jsonl')
     context = SearchContext(catalog)
     settings = SimpleNamespace(demo_mode=True)
     def replay(value, around):
@@ -189,4 +189,7 @@ if __name__=='__main__':
     parser.add_argument('--run',type=Path,required=True)
     parser.add_argument('--output',type=Path,required=True)
     args=parser.parse_args()
-    analyze(args.run,args.output)
+    try:
+        analyze(args.run,args.output)
+    except (OSError, ValueError) as exc:
+        parser.error(str(exc))

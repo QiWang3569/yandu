@@ -53,7 +53,7 @@ evals/cases/
 ```json
 {
   "sets": {
-    "keywords": [["鼠标", "滑鼠"], ["无线"]],
+    "keywords": [["鼠标", "滑鼠", "mouse"], ["无线"]],
     "excluded_keywords": [["游戏鼠标"]],
     "preferences": [["静音", "无声"]]
   }
