@@ -11,6 +11,7 @@
 | 账号、验证码、登录会话 | 邮箱字符串、8 位验证码字符串、短时挑战、密码哈希；会话由令牌摘要关联用户和到期时间。验证码须保留前导零 | 邮箱去首尾空白、转小写并核对允许的邮箱域。校验码校对摘要和有效期；密码保留用户输入本身再哈希。密码失败次数按邮箱、IP 的摘要键和滚动窗口统计。[邮箱](../backend/app/email_auth.py) · [登录入口](../backend/app/main.py) |
 | 资料和偏好 | 昵称、校区、简介、头像颜色、邮件提醒开关；`ProfileUpdate` 允许部分更新 | 昵称 2–50 字，简介最多 160 字；校区和头像颜色校验取值，邮件开关只接受布尔值。[请求模型](../backend/app/schemas.py) |
 | 商品与草稿 | 标题 2–120 字、描述 5–3000 字；6 类分类、5 个校区选项、5 档成色；标签为字符串数组，上限 8；图片 URL 数组上限 9 | 商品价为 0–999999 元、至多两位小数；负数或 39.999 元被拒绝，39.90 元存 3990 分。标签去首尾空白后去重并保留顺序；重复或非本人上传的商品图被拒绝。草稿可缺价或类目，最终发布再次用商品模型校验。[请求模型](../backend/app/schemas.py) · [发布入口](../backend/app/main.py) |
+| 概念目录与学习提议 | `concepts` 名称 2–20 字、可空定义 4–160 字、可空父概念和分类；`concept_aliases` 别名 2–20 字；`item_concepts` 商品与概念多对多；`concept_proposals` 保存原始提议 JSON、状态、拒绝原因、模型和提示词版本；`concept_jobs` 保存状态、尝试次数、可执行时间和错误码 | 证据须逐字出现在商品标题、描述或标签，别名也须逐字出现在原文且不能是成色、价格、校区、颜色或分类词；别名冲突、未知概念、非法分类、父类成环、层级超过 6 层、新建超过 5 个或目录超过 500 条时整份提议被拒绝并记录原因。学习失败最多重试 3 次，不影响发布。[概念目录](../backend/app/concepts.py) · [学习与校验](../backend/app/concept_learning.py) |
 | 批量草稿 | 导入有 `request_id: UUID` 和 1–10 个已核对草稿；发布有请求 ID 及 1–10 对草稿 ID、上次更新时间 | 检查草稿归属、重复 ID、更新时间以及请求的内容指纹；重试相同批次返回已有结果，过时版本或同一请求 ID 换内容时拒绝。[批量导入和发布](../backend/app/draft_batches.py) |
 | 求购、代蹲、一次性搜索 | 求购有标题、描述、可空预算和分类、校区；代蹲另保留原话以及必需词、排除词、偏好三个数组；搜索请求有查询词、排序、页号、页长 | “无线”同时出现在排除词和必需词或偏好里会被拒绝。一次性智能搜索要求查询 2–500 字、页号至少 1、页长 1–50；单次查询返回结果，建立代蹲才保存持续需求。[请求模型](../backend/app/schemas.py) · [需求处理](../backend/app/needs.py) |
 | 收藏、会话、消息、拉黑关系 | 收藏与拉黑是有方向或有角色的 ID 对；同一件商品和买家关联一次会话；消息保存正文、附件顺序、已读或隐藏时间 | 复合键去重。消息须有正文或图片，正文最多 2000 字，图片最多 3 张且不可重复；处理时核对参与人、所用附件和拉黑状态。[消息入口](../backend/app/main.py) · [关系定义](../backend/app/models.py) |
@@ -58,7 +59,7 @@
 ```bash
 python scripts/run_model_eval.py validate
 python scripts/run_model_eval.py validate --cases evals/search_benchmark/cases --model-config evals/models.search.json --relations evals/search_benchmark/relations.json
-python -m pytest -q evals/tests/test_data_contracts.py evals/tests/test_scoring.py::test_loader_rejects_duplicate_json_keys_and_nan backend/tests/test_password_auth.py backend/tests/test_vision.py backend/tests/test_batch_metrics.py backend/tests/test_feedback.py
+python -m pytest -q evals/tests/test_data_contracts.py evals/tests/test_scoring.py::test_loader_rejects_duplicate_json_keys_and_nan backend/tests/test_password_auth.py backend/tests/test_vision.py backend/tests/test_batch_metrics.py backend/tests/test_feedback.py backend/tests/test_concepts.py
 ```
 
-前两条分别核验 48 条开发用例、80 条搜索用例及其 52 件商品和 12 组成对关系。第三条覆盖密码、识图附件、批量核对、反馈和 JSON 输入异常；同一商品的两个价格字段须报 `duplicate JSON key: price_cents`。不同商品各有自己的同名字段，合法的 UTF-8 BOM 文件仍可读取。运行清单出现两个 complete 或一个评分对象出现两个 passed 也会被拒绝。数据通过 Schema 表示格式和引用符合约定；模型是否分对类、买家是否真正满意需要标注或后续行为单独验证。
+前两条分别核验 48 条开发用例、80 条搜索用例及其 52 件商品和 12 组成对关系。第三条覆盖密码、识图附件、批量核对、反馈、概念学习和 JSON 输入异常；同一商品的两个价格字段须报 `duplicate JSON key: price_cents`。不同商品各有自己的同名字段，合法的 UTF-8 BOM 文件仍可读取。运行清单出现两个 complete 或一个评分对象出现两个 passed 也会被拒绝。数据通过 Schema 表示格式和引用符合约定；模型是否分对类、买家是否真正满意需要标注或后续行为单独验证。
