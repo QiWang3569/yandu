@@ -25,10 +25,13 @@
       "sets": {
         "keywords": [
           [
-            "鼠标"
+            "鼠标",
+            "滑鼠",
+            "mouse"
           ],
           [
-            "静音"
+            "静音",
+            "无声"
           ]
         ],
         "excluded_keywords": [],

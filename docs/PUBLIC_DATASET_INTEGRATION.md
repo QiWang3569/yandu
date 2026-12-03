@@ -39,7 +39,7 @@ python scripts/import_public_eval.py products10k --csv data/public-eval/raw/prod
 - `label_status`：预标注使用 `draft`；团队复核后才改为 `reviewed`。
 - `split`、`enabled`：开发／保留集与是否执行。
 
-原文没有价格时可断言 `price: null`；校区、成色的业务默认值不是来源事实，若不评判应从 `expected.fields` 省略。文本 title、description 的事实完整性仍需人工核对。
+公开文案和合成商品题共用 `expected.fields` 和 `expected.sets`。原文没有价格时可断言 `price: null`；没有证据且不参与评分的校区或成色字段直接省略。新导入的商品题显式写出 `sets: {}` 表示不考标签，只有 `sets: {"tags": []}` 才要求输出空标签。原始图片和文案仍由本地素材包提供。
 
 图片标准答案示例（用于说明格式，并非原数据标签）：
 
@@ -85,4 +85,4 @@ python scripts/run_model_eval.py run --cases data/public-eval/text-v1/cases --mo
 python scripts/run_model_eval.py compare --baseline test-results/images-v1 --current test-results/images-v2 --output test-results/images-regression --fail-on-regression
 ```
 
-图片首轮使用评分器 1.1.0；加入搜索评测后，当前评分器为 1.2.0，CI 使用 `evals/baselines/local-rules-v1.2` 和 `evals/baselines/search-v1.2`，旧版结果保留。默认 CI 运行框架测试、48 条原有用例及 80 条搜索用例校验和离线回归；不下载公开大数据包，也不调用付费接口。不同评分器版本的结果不能直接做回归比较，重跑公开数据时应建立 1.2 基线。图片小样本目前均为 draft/dev，选型策略没有新增已确认的视觉门槛，因此报告不产生正式模型推荐。
+图片首轮使用评分器 1.1.0；当前评测使用评分器 1.3.0，CI 使用 `evals/baselines/local-rules-v1.3` 和 `evals/baselines/search-v1.3`，旧版结果保留。默认 CI 运行框架测试、48 条原有用例及 80 条搜索用例校验和离线回归；不下载公开大数据包，也不调用付费接口。不同评分器版本的结果不能直接做回归比较，重跑公开数据时应建立 1.3 基线。图片小样本目前均为 draft/dev，选型策略没有新增已确认的视觉门槛，因此报告不产生正式模型推荐。

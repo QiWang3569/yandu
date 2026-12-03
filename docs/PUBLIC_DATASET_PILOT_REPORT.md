@@ -39,7 +39,7 @@ python scripts/run_model_eval.py run --cases data/public-eval/taodescribe-pilot/
 python scripts/run_model_eval.py run --cases data/public-eval/products10k-pilot/cases --assets-root data/public-eval/products10k-pilot --model-config evals/models.public-pilot.json --models qwen-vl-pilot --max-requests 8 --allow-remote --output test-results/public-pilot-vision-v2
 ```
 
-当前评分器已升级为 1.2.0，上述 `v2` 运行作为新基线；首次 1.1.0 结果继续保留，不能跨评分版本比较。将图片运行命令的输出改为 `test-results/public-pilot-vision-v3` 再次执行后，可比较：
+此次试跑使用评分器 1.2.0，上述 `v2` 运行作为当时的基线；首次 1.1.0 结果继续保留，不能跨评分版本比较。在同一版评分器下，将图片运行命令的输出改为 `test-results/public-pilot-vision-v3` 再次执行后，可比较：
 
 ```powershell
 python scripts/run_model_eval.py compare --baseline test-results/public-pilot-vision-v2 --current test-results/public-pilot-vision-v3 --output test-results/public-pilot-vision-comparison --fail-on-regression

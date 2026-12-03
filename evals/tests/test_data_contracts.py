@@ -2,7 +2,19 @@
 from pathlib import Path
 
 from evals.common import read_json
+from scripts.build_search_benchmark import main as build_search_benchmark
 from scripts.run_model_eval import main
+
+
+def test_search_benchmark_rebuild_matches_checked_in_files(tmp_path):
+    source = Path(__file__).resolve().parents[1] / 'search_benchmark'
+    build_search_benchmark(['--output', str(tmp_path)])
+
+    def contents(root):
+        return {p.relative_to(root): p.read_text(encoding='utf-8')
+                for p in root.rglob('*.json')}
+
+    assert contents(tmp_path) == contents(source)
 
 
 def test_catalog_cli_rejects_repeated_nested_price(tmp_path, capsys):

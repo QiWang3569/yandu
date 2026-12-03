@@ -22,8 +22,8 @@
 
 ### 哪些结论需要额外的数据
 
-- **预算标注存在版本冲突。** 对“两百多买鼠标”，[默认 v1](../evals/search_benchmark/cases/search-price-01.json)把 40 元和 50 元商品也列为相关；[后续实验](../evals/experiments/2026-11-21-reproduction/source/evals/search_benchmark/cases/search-price-01.json)按已约定的 200–300 元区间，只接受固定库中 220、260、300 元的商品。历史结果按各自标注解读。评估现行预算规则时，应让候选版本在同一套新区间标注上重跑。
-- **偏好顺序有漏测。** 对[“最好带车锁”](../evals/search_benchmark/cases/search-preference-01.json)，普通车和带锁车都满足硬条件。解析正确且两件都返回时，交换两车的位置，默认评分的整例通过、MRR、AP@5、Recall@10 均相同。检验偏好排序应另外核对带锁车排在普通车之前。[默认评分](../evals/search_eval.py) · [已有专项检查](SMART_SEARCH_REGRESSION_20261121.md)
+- **预算按项目约定的区间评分。** [“两百多买鼠标”](../evals/search_benchmark/cases/search-price-01.json)要求 200–300 元，含两端。当前固定库中符合的鼠标为 220、260、300 元。1.2 历史基线曾按约价把 40 元和 50 元商品也列为相关；该轮结果应按原版本解释。
+- **偏好影响排序。** [“最好带车锁”](../evals/search_benchmark/cases/search-preference-01.json)允许两辆合格的自行车都出现，但带锁车要排在普通车之前。评分器 1.3 在有优先标注的用例上单独核对顺序，换序会使整例失败。MRR、AP@5、Recall@10 继续衡量二元相关性。[搜索评分口径](SEARCH_EVALUATION.md)
 - **开发集分数不能估计真实用户命中率。** 11 月 21 日的实验中，同一版本的本地规则在反复调过的有货查询上首位命中 74/74，在新商品、新问法上为 8/24。两批题的商品与措辞同时变化，无法单独归因。正式比较可请未参与调参的同学独立写查询，对冻结商品库分别标记全部合格商品和更符合偏好的商品，再按意图整组留出。这样即使暂不使用线上数据，也能验证新场景。[逐项对照](../evals/experiments/2026-11-21-server-embeddings/README.md)
 
 ## 文件与职责
@@ -39,9 +39,9 @@
 | `evals/selection_policy.json` | 选型门槛、规则状态与最少样本量 |
 | `evals/reporting.py` | 汇总、选型理由、失败清单、回归比较 |
 | `scripts/run_model_eval.py` | `validate`、`list`、`run`、`compare` 命令 |
-| `evals/baselines/local-rules-v1.2/` | 评分器 1.2 的本地规则回归基线；旧版基线保留在原目录 |
+| `evals/baselines/local-rules-v1.3/` | 评分器 1.3 的本地规则回归基线；旧版基线保留在原目录 |
 | `evals/search_benchmark/` | 固定商品库、80 条搜索用例、12 组蜕变关系 |
-| `evals/baselines/search-v1.2/` | 搜索 local / oracle 各重复三次的回归基线 |
+| `evals/baselines/search-v1.3/` | 搜索 local / oracle 各重复三次的回归基线 |
 
 ## 本地执行
 
@@ -51,7 +51,7 @@
 python scripts/run_model_eval.py validate
 python scripts/run_model_eval.py list --tasks intent_parse
 python scripts/run_model_eval.py run --models local-rules --output test-results/model-eval
-python scripts/run_model_eval.py compare --baseline evals/baselines/local-rules-v1.2 --current test-results/model-eval --output test-results/model-regression --fail-on-regression
+python scripts/run_model_eval.py compare --baseline evals/baselines/local-rules-v1.3 --current test-results/model-eval --output test-results/model-regression --fail-on-regression
 ```
 
 Windows也可将 `python` 替换为 `.\.venv\Scripts\python.exe`。每次运行使用新的空目录；省略 `--output` 时自动生成 `evals/results/<UTC时间及随机ID>/`，该目录不进入Git。

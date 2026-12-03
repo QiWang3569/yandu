@@ -25,13 +25,16 @@
       "sets": {
         "keywords": [
           [
-            "鼠标"
+            "鼠标",
+            "滑鼠",
+            "mouse"
           ]
         ],
         "excluded_keywords": [],
         "preferences": [
           [
-            "静音"
+            "静音",
+            "无声"
           ]
         ]
       },
@@ -63,6 +66,12 @@
       "d05"
     ],
     "retrieval_applicable": true,
-    "around_price": false
+    "around_price": false,
+    "preferred_item_ids": [
+      "m01",
+      "m02",
+      "m04",
+      "m07"
+    ]
   }
 }

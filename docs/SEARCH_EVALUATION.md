@@ -10,7 +10,7 @@
 
 `cases/` 包含 70 条基础查询，七类场景各 10 条：`core` 高频需求、`ood` 本地词典盲区、`negation` 否定排除、`preference` 软偏好与硬条件、`price` 价格边界、`confusable` 易混淆品类／配件、`ambiguity` 歧义／冲突／注入。另有 10 条改写或收紧预算的查询，共 80 条。`relations.json` 声明 8 组不变关系和 4 组方向关系；其中两组复用基础用例。
 
-商品事实、标准解析和相关商品 ID 在模型执行前独立编写，没有调用被测搜索程序生成答案。源码生成器为 `scripts/build_search_benchmark.py`，只用于生成新的空版本目录；日常维护直接编辑 JSON。全部标签为 `draft/dev`，商品库也标为 `draft`，待团队复核。`family` 将基础查询与改写绑定，禁止跨 dev/holdout；它们不能拆成独立保留样本。
+商品事实、标准解析和相关商品 ID 在模型执行前独立编写，没有调用被测搜索程序生成答案。源码生成器为 `scripts/build_search_benchmark.py`，只写入空目录；修改当前答案时同步生成器和用例 JSON，生成结果应与仓库中的当前数据一致。全部标签为 `draft/dev`，商品库也标为 `draft`，待团队复核。`family` 将基础查询与改写绑定，禁止跨 dev/holdout；它们不能拆成独立保留样本。
 
 本轮评测覆盖搜索服务函数的完整解析、过滤与排序流程，取回固定库中的全部结果后计算指标。耗时不含建库，也不含 HTTP 鉴权、客户端网络和传输；不能把本地服务函数 P95 当成线上 HTTP 接口 P95。
 
@@ -23,10 +23,12 @@
 | `parse` | 原有解析断言：`fields`、`sets` 同义词组和 `clarification` |
 | `oracle_intent` | 显式填写全部八个解析字段；必须符合业务结构且通过 `parse` 断言 |
 | `relevant_item_ids` | 满足查询的全部商品 ID；当前由助手预标注，正式评测须经人工复核，不从模型结果反推 |
+| `preferred_item_ids` | 可选。满足软偏好的相关商品 ID；这些商品都应排在其余相关商品之前。同层内部允许任意顺序。 |
+| `min_price` | 可选。以元计的含端点价格下界；有此标注时，同时核对返回的下界和相关商品价格。上界沿用解析中的 `max_price`。 |
 | `retrieval_applicable` | 歧义、冲突可设为 false，只评价解析；同时相关 ID 必须为空 |
 | `around_price` | 预期是否触发约数处理；与模型解析字段分开评价 |
 
-普通无匹配查询保持 `retrieval_applicable=true`、相关 ID 为空，整例要求返回空集。不能用“不适用检索”隐藏漏召回。当前 80 例中，70 例有相关商品、4 例应无结果、6 例只评价歧义／冲突解析。整例通过要求全部解析断言、约数断言及适用时完整结果集合相等；排名得分另列，避免正确首条掩盖多余召回。
+普通无匹配查询保持 `retrieval_applicable=true`、相关 ID 为空，整例要求返回空集。不能用“不适用检索”隐藏漏召回。当前 80 例中，70 例有相关商品、4 例应无结果、6 例只评价歧义／冲突解析。整例通过要求解析、价格与适用的检索断言均通过，包括完整结果集合，以及有标注时的偏好顺序。二元相关性排名指标单列。
 
 新增用例使用新 ID；停用设 `enabled=false`；删除或修改保留 Git 历史。按 `tags` 过滤运行，场景标签使用 `slice:名称`。关系文件引用两个用例 ID，必须同 family、同 split；筛选只运行其中一端时关系不执行，跳过数量写入 manifest。
 
@@ -61,14 +63,14 @@
 ```powershell
 python scripts/run_model_eval.py validate --cases evals/search_benchmark/cases --model-config evals/models.search.json --relations evals/search_benchmark/relations.json
 python scripts/run_model_eval.py run --cases evals/search_benchmark/cases --model-config evals/models.search.json --models local-rules,oracle --relations evals/search_benchmark/relations.json --policy evals/selection_policy.search.json --repeats 3 --output test-results/search-eval
-python scripts/run_model_eval.py compare --baseline evals/baselines/search-v1.2 --current test-results/search-eval --output test-results/search-regression --fail-on-regression
+python scripts/run_model_eval.py compare --baseline evals/baselines/search-v1.3 --current test-results/search-eval --output test-results/search-regression --fail-on-regression
 ```
 
 默认 `--catalog` 为 `evals/search_benchmark/catalog.json`；新版本通过参数指定。生成器只接受空目录，例如 `python scripts/build_search_benchmark.py --output data/new-search-package`。修改商品库后须复核相关性标签并建立新基线；比较器拒绝商品库或关系定义哈希不同的两轮。
 
-报告目录保存 cases/catalog/relations 的快照、模型配置、提示词与实现哈希、逐例原始／应用输出、评分与耗时。汇总包括 `report.md`、`summary.json/csv`、`parse_metrics.csv`、`slices.csv`、`metamorphic.json`。回归检查同时覆盖整例退化、评分降低、MRR/AP@5/Recall@10 降低和原先通过的关系转为失败。
+报告目录保存 cases/catalog/relations 的快照、模型配置、提示词与实现哈希、逐例原始／应用输出、评分与耗时。汇总包括 `report.md`、`summary.json/csv`、`parse_metrics.csv`、`slices.csv`、`metamorphic.json`。回归检查覆盖整例、总分、MRR/AP@5/Recall@10 和用例关系。价格下界或偏好顺序从正确变为错误时，会单独报告，即便其他字段改善抵消了总分差异。
 
-评分器版本为 `1.2.0`。CI 在 Linux/Windows 上运行原有本地规则基线和这组搜索基线，不调用付费模型。历史基线目录不覆盖。
+评分器版本为 `1.3.0`。1.2 的存档保留当时的价格标注与排序评分方式；比较不同实现时，用同一套现行答案重新运行。CI 在 Linux/Windows 上运行原有本地规则基线和这组搜索基线，不调用付费模型。历史基线目录不覆盖。
 
 ## 候选模型与选型
 

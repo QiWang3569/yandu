@@ -143,9 +143,34 @@ def test_text_sampling_deduplicates_families_and_requires_annotation(tmp_path):
     write_json(package / 'annotations.json', annotation)
     cases = build_cases(package)
     assert all(c['label_status'] == 'draft' for c in cases)
+    assert all(c['expected'] == {'fields': {'price': None}, 'sets': {}} for c in cases)
     assert len(validate_cases(package / 'cases')) == 2
     with pytest.raises(ValueError, match='empty'):
         build_cases(package)
+
+
+@pytest.mark.parametrize('bad_field', ['annotator', 'rationale', 'duplicate_sample'])
+def test_invalid_public_annotations_cannot_create_cases(tmp_path, bad_field):
+    source = tmp_path / 'source.tsv'
+    source.write_text('蓝色上衣\t蓝色的长袖上衣\n', encoding='utf-8')
+    rows, _ = sample_text(tsv=source, count=1, seed=1)
+    if bad_field == 'duplicate_sample':
+        rows.append(rows[0].copy())
+    package = write_sample(tmp_path / 'sample', rows, {
+        'dataset': 'taodescribe', 'source_url': 'https://example.org', 'source_version': 'v1'})
+    template = read_json(package / 'annotations.json')
+    label = template['annotations'][0]
+    label.update(expected={'fields': {'price': None}}, rationale='未给售价', annotator='复核人')
+    if bad_field == 'duplicate_sample':
+        template['annotations'] = [label]
+        reason = 'Duplicate sample IDs'
+    else:
+        label[bad_field] = '   '
+        reason = 'must be filled'
+    write_json(package / 'annotations.json', template)
+    with pytest.raises(ValueError, match=reason):
+        build_cases(package)
+    assert not (package / 'cases').exists()
 
 
 def test_parallel_text_source_must_align(tmp_path):
