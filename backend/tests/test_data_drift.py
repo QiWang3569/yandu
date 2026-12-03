@@ -23,6 +23,10 @@ def test_window_counts_and_alert_boundary():
                                       data={'entry': 'intent', 'fields': {'keywords': 'added' if edited else 'same'}}))
                 db.add(Item(seller_id='seller', title='sample', category=CATEGORIES[int(edited)],
                             price_cents=1, campus='test', created_at=at))
+        for at in (start, split):
+            db.add(TelemetryEvent(actor_id='demo-buyer', node='intent_parse', event='confirmed',
+                                  attempt_id=str(at), variant='A', created_at=at,
+                                  data={'entry': 'intent', 'fields': {'keywords': 'added'}}))
         for at, seller in [(end, 'seller'), (start - timedelta(seconds=1), 'seller'), (split, 'demo-seller')]:
             db.add(Item(seller_id=seller, title='excluded', category=CATEGORIES[0], price_cents=1,
                         campus='test', created_at=at))
@@ -70,14 +74,17 @@ def test_cli_readonly_and_empty_samples(monkeypatch, tmp_path, capsys):
             completed = dict(cards, operations=[{'kind': 'remove', 'card': 1}] if index else [],
                              saved_cards=[] if index else [1], saved_count=0 if index else 1)
             for event, data in [('generated', {'candidate_count': 1}), ('shown', cards), ('completed', completed)]:
-                db.add(TelemetryEvent(actor_id='seller', node='vision_batch', event=event,
-                                      attempt_id=str(index), variant='B', created_at=at, data=data))
+                for seller in ('seller', 'demo-seller'):
+                    db.add(TelemetryEvent(actor_id=seller, node='vision_batch', event=event,
+                                          attempt_id=str(index), variant='B', created_at=at, data=data))
         db.commit()
     writer.dispose()
     monkeypatch.setattr(sys, 'argv', [*sys.argv, '--min-samples', '1'])
     assert main() == 1
     alert, = [r for r in json.loads(capsys.readouterr().out)['metrics'] if r['status'] == 'alert']
     assert (alert['metric'], alert['group'], alert['delta_pp']) == ('发生合并或移除的已核对批次占比', 'B', 100)
+    assert alert['baseline'] == {'n': 0, 'd': 1}
+    assert alert['recent'] == {'n': 1, 'd': 1}
     engine = open_database()
     with engine.begin() as conn, pytest.raises(OperationalError, match='readonly'):
         conn.execute(text('DELETE FROM items'))

@@ -20,7 +20,7 @@ def create_task(client, **options):
 
 def reports(db):
     moment = now()
-    return {(row['metric'], row['variant']): row for row in summary(db, moment - timedelta(days=1), moment + timedelta(seconds=1))}
+    return {(row['metric'], row['variant']): row for row in summary(db, moment - timedelta(days=1), moment + timedelta(seconds=1), include_demo=True)}
 
 
 def test_catalog_selection_uses_frozen_first_eligible_round_and_paired_shadow(client, app, monkeypatch):

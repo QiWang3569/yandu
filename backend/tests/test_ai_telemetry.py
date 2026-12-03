@@ -6,7 +6,8 @@ from sqlalchemy import select
 
 from app import reminder_metrics
 from app.config import Settings
-from app.models import TelemetryEvent, now
+from app.models import TelemetryEvent, User, now
+from app.password_auth import hash_password
 from app.telemetry import experiment_variant, record_event
 from conftest import intent, login, publish
 
@@ -48,7 +49,7 @@ def test_reminder_excludes_immature_and_late_clicks(client, app):
             record_event(db, owner, 'candidate_review', 'delivered', key, 'B', {}, created_at=sent)
             if opened:
                 record_event(db, owner, 'candidate_review', 'opened', key, 'B', {}, created_at=opened)
-        rows = {r['variant']: r for r in reminder_metrics.summary(db, mature, end)}
+        rows = {r['variant']: r for r in reminder_metrics.summary(db, mature, end, include_demo=True)}
         metric = rows['B']
         assert rows['A']['value'] is None
     assert (metric['numerator'], metric['denominator'], metric['value']) == (1, 3, 33.33)
@@ -76,6 +77,47 @@ def test_admin_report_and_sample_access(client):
     start = (now() - timedelta(hours=2)).isoformat() + 'Z'
     assert client.get(report, params={'start_at': start}).json()['since'] == start
     assert client.get(report, params={'start_at': '2000-01-01T00:00:00Z'}).status_code == 422
+
+
+def test_report_and_audit_exclude_demo_activity_when_demo_is_disabled(client, app):
+    with app.state.session_factory.begin() as db:
+        db.add(User(id='registered-admin', nickname='管理员', campus='燕园校本部', role='admin',
+                    email='audit@pku.edu.cn', password_hash=hash_password('LocalTest9')))
+    demo_id = login(client)['id']
+
+    def complete_task():
+        task = intent(client).json()['intent']['id']
+        assert client.post(f'/api/v1/intents/{task}/complete',
+                           json={'item_id': 'sample-1', 'source': 'catalog'}).is_success
+        return task
+
+    demo_task = complete_task()
+    assert client.post('/api/v1/auth/password/login', json={
+        'email': 'audit@pku.edu.cn', 'password': 'LocalTest9'}).is_success
+    real_task = complete_task()
+    with app.state.session_factory.begin() as db:
+        for actor in (demo_id, 'registered-admin'):
+            record_event(db, actor, 'vision_draft', 'generated', 'same-attempt', 'B', {'fields': ['title']})
+            record_event(db, actor, 'vision_draft', 'shown_title', 'same-attempt', 'B', {})
+            record_event(db, actor, 'candidate_review', 'delivered', 'same-notice', 'B', {},
+                         created_at=now() - timedelta(days=2))
+        record_event(db, demo_id, 'vision_draft', 'applied_title', 'same-attempt', 'B', {})
+
+    for include_demo, expected_tasks in ((True, {demo_task, real_task}), (False, {real_task})):
+        app.state.settings.demo_mode = include_demo
+        response = client.get('/api/v1/admin/analytics/ai-telemetry')
+        assert response.is_success
+        rows = {(r['metric'], r['variant']): r for r in response.json()['metrics']}
+        sample_size = len(expected_tasks)
+        assert rows['结束任务中明确关联商品的占比', '全部']['denominator'] == sample_size
+        assert rows['已选商品中未进入候选的占比', '线上全部可核配对']['denominator'] == sample_size
+        assert rows['提醒点击率（24 小时）', 'B']['denominator'] == sample_size
+        vision = rows['标题建议应用率', 'B']
+        assert (vision['numerator'], vision['denominator']) == (int(include_demo), sample_size)
+        response = client.get('/api/v1/admin/analytics/ai-audit.csv')
+        assert response.is_success
+        sample = csv.DictReader(io.StringIO(response.content.decode('utf-8-sig')))
+        assert {r['任务编号'] for r in sample} == expected_tasks
 
 
 def test_experiments_are_opt_in_and_stable():

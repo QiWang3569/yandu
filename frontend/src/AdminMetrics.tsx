@@ -34,6 +34,7 @@ interface GrowthTrend {
 }
 
 interface UserGrowthData {
+  includes_demo_data?: boolean;
   total_users: number;
   base_count: number;
   trend: GrowthTrend[];
@@ -90,6 +91,7 @@ export interface HesitationItem {
 }
 
 export interface BusinessOverviewData {
+  includes_demo_data?: boolean;
   realtime?: {
     active_online_users: number;
     active_sessions: number;
@@ -181,6 +183,7 @@ export function AdminMetrics({
   const ai = businessData?.ai_attribution;
   const fric = businessData?.friction;
   const dwell = businessData?.dwell_insights;
+  const includesDemo = businessData?.includes_demo_data ?? growthData?.includes_demo_data;
 
   const formatPageName = (p: string) => {
     switch (p) {
@@ -214,6 +217,13 @@ export function AdminMetrics({
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '22px' }}>
+      {includesDemo !== undefined && (
+        <p style={{ ...sectionSubStyle, margin: 0 }}>
+          {includesDemo
+            ? '演示模式：统计包含演示账号和示例商品。'
+            : '运营统计已排除可识别的演示数据。匿名访客事件无法按账号区分。'}
+        </p>
+      )}
       {/* 顶部模组切换 Tabs */}
       <div
         style={{

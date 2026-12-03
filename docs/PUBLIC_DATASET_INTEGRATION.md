@@ -54,6 +54,11 @@ python scripts/import_public_eval.py products10k --csv data/public-eval/raw/prod
 
 `status/category` 必须声明；类别未知可为 null。每组 `required_mentions` 是一个事实的可接受表述，在标题、描述、标签合并文本中做大小写与空白归一化后的包含匹配。`forbidden_mentions` 是指定词组检查，不是完整的幻觉检测器；否定表达和同义词可能影响匹配，必须人工复核。`uncertainty_required` 可省略。
 
+分类时先确认照片里的商品本身。以[首轮两条有分歧的图片](PUBLIC_DATASET_PILOT_REPORT.md#两条图片失败)为例：
+
+- 活络油可以辨认，但六类里没有明确对应项。当前预标注保留 `status: "ready"` 和 `category: null`，物品名称仍参与评分。
+- 积木巴士的商品主体是玩具，巴士造型不能作为归入“校园出行与运动”的依据。这条开发样例暂归“美妆服饰与周边”，与[固定搜索商品目录](../evals/search_benchmark/catalog.json)中同类商品一致。“周边”是否涵盖此类玩具仍待团队确认，标签保留 `draft`。
+
 ```powershell
 python scripts/import_public_eval.py build --package data/public-eval/images-v1
 python scripts/run_model_eval.py validate --cases data/public-eval/images-v1/cases --assets-root data/public-eval/images-v1

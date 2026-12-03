@@ -5,7 +5,7 @@ from sqlalchemy import and_, select
 from sqlalchemy.orm import aliased
 
 from .models import TelemetryEvent
-from .telemetry import record_event
+from .telemetry import metrics_actor_scope, record_event
 
 
 def record_notice_open(db, notice):
@@ -16,12 +16,13 @@ def record_notice_open(db, notice):
         record_event(db, notice.buyer_id, 'candidate_review', 'opened', notice.id, delivery, {})
 
 
-def summary(db, since, until):
+def summary(db, since, until, *, include_demo=False):
     sent, opened = aliased(TelemetryEvent), aliased(TelemetryEvent)
     rows = db.execute(select(sent.variant, sent.created_at, opened.created_at)
         .outerjoin(opened, and_(opened.actor_id == sent.actor_id, opened.node == sent.node,
                                opened.attempt_id == sent.attempt_id, opened.event == 'opened'))
-        .where(sent.node == 'candidate_review', sent.event == 'delivered',
+        .where(metrics_actor_scope(sent.actor_id, include_demo),
+               sent.node == 'candidate_review', sent.event == 'delivered',
                sent.created_at >= since, sent.created_at <= until - timedelta(days=1))
         .execution_options(yield_per=1000))
     delivered, clicked = Counter(), Counter()

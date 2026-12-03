@@ -9,6 +9,7 @@ from sqlalchemy.orm import aliased
 
 from .models import TelemetryEvent
 from .schemas import StrictModel
+from .telemetry import metrics_actor_scope
 
 
 Card = Annotated[int, Field(strict=True, ge=1, le=19)]  # 10 originals plus at most 9 merges.
@@ -86,7 +87,7 @@ CLIENT_EVENTS = {('vision_batch', 'shown'): BatchShown, ('vision_batch', 'comple
                  ('vision_batch', 'canceled'): BatchCanceled}
 
 
-def summary(db, since, until):
+def summary(db, since, until, *, include_demo=False):
     shown, generated, completed, canceled = (aliased(TelemetryEvent) for _ in range(4))
 
     def same_attempt(record, event):
@@ -97,7 +98,8 @@ def summary(db, since, until):
                       .select_from(shown).join(generated, same_attempt(generated, 'generated'))
                       .outerjoin(completed, same_attempt(completed, 'completed'))
                       .outerjoin(canceled, same_attempt(canceled, 'canceled'))
-                      .where(shown.node == 'vision_batch', shown.event == 'shown',
+                      .where(metrics_actor_scope(shown.actor_id, include_demo),
+                             shown.node == 'vision_batch', shown.event == 'shown',
                              shown.created_at >= since, shown.created_at < until))
     buckets = {'A': Counter(), 'B': Counter()}
     for variant, generation, exposure, completion, cancel in rows:

@@ -32,10 +32,10 @@ def observations(db, start, end):
     total = sum(counts.values())
     result = {('商品类目占比', category): (counts[category], total)
               for category in [*CATEGORIES, '其他或历史类目']}
-    for row in draft_metrics.summary(db, start, end):
+    for row in draft_metrics.summary(db, start, end, include_demo=False):
         if row['metric'] == '代蹲 · 必需项改动率':
             result[(row['metric'], row['variant'])] = (row['numerator'], row['denominator'])
-    for row in batch_metrics.summary(db, start, end):
+    for row in batch_metrics.summary(db, start, end, include_demo=False):
         if row['unit'] == '%':
             result[(row['metric'], row['variant'])] = (row['numerator'], row['denominator'])
     return result

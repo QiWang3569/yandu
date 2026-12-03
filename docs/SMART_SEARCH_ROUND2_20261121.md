@@ -1,6 +1,6 @@
 # 智能搜索第二轮回归（2026-11-21）
 
-本文记录第二轮实验当时的规则。后续按用户确认的口径，“两百多”改为 200–300 元（含两端），“200 元左右”继续按约价处理。历史统计保留当时的标注，当前价位段见[预算用例](../evals/search_benchmark/cases/search-price-01.json)。
+本文记录第二轮实验当时的规则。后续按用户确认的口径，“两百多”改为 200–300 元（含两端），“200 元左右”继续按约价处理。新版区间记录在[实验快照的预算用例](../evals/experiments/2026-11-21-reproduction/source/evals/search_benchmark/cases/search-price-01.json)中。本报告的历史统计和[默认 v1 用例](../evals/search_benchmark/cases/search-price-01.json)继续使用旧标注。
 
 七组 OpenLux 配置沿用第一轮成功解析的 1,284 条记录，误匹配从 26 次降至 0，漏匹配从 9 次降至 0。共移除 142 个无关商品件次、找回 9 个相关商品件次，原本命中的商品全部保留。发生商品集合变化的 35 条记录来自 8 个不同查询。每次改动的原始解析、实际采用的条件、移除和找回的商品名均已保存。[逐次明细及实验汇总](../evals/experiments/2026-11-21-smart-search/round2-summary.json)
 

@@ -60,13 +60,14 @@ def register_telemetry(app, get_db, require_user, require_admin):
         since, until = report_window(days, start_at)
         rows = []
         for module in (draft_metrics, batch_metrics, reminder_metrics, recall_telemetry):
-            rows.extend(module.summary(db, since, until))
+            rows.extend(module.summary(db, since, until, include_demo=app.state.settings.demo_mode))
         return {'since': since.isoformat() + 'Z', 'until': until.isoformat() + 'Z', 'metrics': rows}
 
     @app.get('/api/v1/admin/analytics/ai-audit.csv')
     def sample(days: int = Query(30, ge=1, le=90), tasks: int = Query(3, ge=1, le=20), start_at: AwareDatetime | None = None,
                db=Depends(get_db), user=Depends(require_admin)):
         since, until = report_window(days, start_at)
-        return Response(audit_csv(db, since, until, tasks), media_type='text/csv',
+        content = audit_csv(db, since, until, tasks, include_demo=app.state.settings.demo_mode)
+        return Response(content, media_type='text/csv',
                         headers={'Content-Disposition': 'attachment; filename="ai-recall-review.csv"',
                                  'Cache-Control': 'no-store'})
