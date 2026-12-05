@@ -1,0 +1,2949 @@
+{
+  "snapshot_at_beijing": "2026-12-04T14:13:44+08:00",
+  "sources": {
+    "production_commit": "f9dcab6512294d5e87e8e8a75442fccf43277873",
+    "pull_request": "https://github.com/QiWang3569/isse-2026fall-project/pull/77",
+    "pr_head": "6bd8d364cce9a632c7708b7614b86313e3d53d31",
+    "compared_main": "f3264d26ebc5b190a3e70feec4a4b4b83bd34899"
+  },
+  "totals": {
+    "tables": 35,
+    "columns": 260.0,
+    "rows": 3326.0,
+    "empty_tables": 13
+  },
+  "database": {
+    "snapshot": {
+      "at_utc": "2026-12-04 06:13:44.778451",
+      "read_only": "on",
+      "isolation": "repeatable read",
+      "postgres": "16.15 (Debian 16.15-1.pgdg12+2)",
+      "pgvector": "0.8.7",
+      "database_bytes": 11639831
+    },
+    "tables": {
+      "action_logs": {
+        "columns": {
+          "id": {
+            "type": "character varying(36)",
+            "nullable": false
+          },
+          "actor_id": {
+            "type": "character varying(36)",
+            "nullable": false
+          },
+          "action": {
+            "type": "character varying(80)",
+            "nullable": false
+          },
+          "target_id": {
+            "type": "character varying(36)",
+            "nullable": false
+          },
+          "detail": {
+            "type": "text",
+            "nullable": false
+          },
+          "created_at": {
+            "type": "timestamp without time zone",
+            "nullable": false
+          }
+        },
+        "constraints": [
+          {
+            "kind": "f",
+            "definition": "FOREIGN KEY (actor_id) REFERENCES users(id)",
+            "validated": true
+          },
+          {
+            "kind": "p",
+            "definition": "PRIMARY KEY (id)",
+            "validated": true
+          }
+        ],
+        "rows": 103,
+        "unique_indexes": [
+          "CREATE UNIQUE INDEX action_logs_pkey ON public.action_logs USING btree (id)"
+        ]
+      },
+      "ai_telemetry_events": {
+        "columns": {
+          "id": {
+            "type": "character varying(36)",
+            "nullable": false
+          },
+          "actor_id": {
+            "type": "character varying(36)",
+            "nullable": false
+          },
+          "node": {
+            "type": "character varying(32)",
+            "nullable": false
+          },
+          "event": {
+            "type": "character varying(40)",
+            "nullable": false
+          },
+          "attempt_id": {
+            "type": "character varying(128)",
+            "nullable": false
+          },
+          "variant": {
+            "type": "character varying(32)",
+            "nullable": false
+          },
+          "data": {
+            "type": "json",
+            "nullable": false
+          },
+          "created_at": {
+            "type": "timestamp without time zone",
+            "nullable": false
+          }
+        },
+        "constraints": [
+          {
+            "kind": "f",
+            "definition": "FOREIGN KEY (actor_id) REFERENCES users(id)",
+            "validated": true
+          },
+          {
+            "kind": "p",
+            "definition": "PRIMARY KEY (id)",
+            "validated": true
+          },
+          {
+            "kind": "u",
+            "definition": "UNIQUE (actor_id, node, event, attempt_id)",
+            "validated": true
+          }
+        ],
+        "rows": 21,
+        "unique_indexes": [
+          "CREATE UNIQUE INDEX ai_telemetry_events_actor_id_node_event_attempt_id_key ON public.ai_telemetry_events USING btree (actor_id, node, event, attempt_id)",
+          "CREATE UNIQUE INDEX ai_telemetry_events_pkey ON public.ai_telemetry_events USING btree (id)"
+        ]
+      },
+      "announcement_reads": {
+        "columns": {
+          "user_id": {
+            "type": "character varying(36)",
+            "nullable": false
+          },
+          "announcement_id": {
+            "type": "character varying(36)",
+            "nullable": false
+          },
+          "read_at": {
+            "type": "timestamp without time zone",
+            "nullable": false
+          }
+        },
+        "constraints": [
+          {
+            "kind": "f",
+            "definition": "FOREIGN KEY (announcement_id) REFERENCES announcements(id)",
+            "validated": true
+          },
+          {
+            "kind": "f",
+            "definition": "FOREIGN KEY (user_id) REFERENCES users(id)",
+            "validated": true
+          },
+          {
+            "kind": "p",
+            "definition": "PRIMARY KEY (user_id, announcement_id)",
+            "validated": true
+          }
+        ],
+        "rows": 64,
+        "unique_indexes": [
+          "CREATE UNIQUE INDEX announcement_reads_pkey ON public.announcement_reads USING btree (user_id, announcement_id)"
+        ]
+      },
+      "announcements": {
+        "columns": {
+          "id": {
+            "type": "character varying(36)",
+            "nullable": false
+          },
+          "title": {
+            "type": "character varying(200)",
+            "nullable": false
+          },
+          "body": {
+            "type": "text",
+            "nullable": false
+          },
+          "kind": {
+            "type": "character varying(20)",
+            "nullable": false
+          },
+          "active": {
+            "type": "boolean",
+            "nullable": false
+          },
+          "created_at": {
+            "type": "timestamp without time zone",
+            "nullable": false
+          }
+        },
+        "constraints": [
+          {
+            "kind": "p",
+            "definition": "PRIMARY KEY (id)",
+            "validated": true
+          }
+        ],
+        "rows": 6,
+        "unique_indexes": [
+          "CREATE UNIQUE INDEX announcements_pkey ON public.announcements USING btree (id)"
+        ]
+      },
+      "buyer_intents": {
+        "columns": {
+          "id": {
+            "type": "character varying(36)",
+            "nullable": false
+          },
+          "buyer_id": {
+            "type": "character varying(36)",
+            "nullable": false
+          },
+          "raw_query": {
+            "type": "text",
+            "nullable": false
+          },
+          "category": {
+            "type": "character varying(30)",
+            "nullable": true
+          },
+          "max_price_cents": {
+            "type": "integer",
+            "nullable": true
+          },
+          "campus": {
+            "type": "character varying(30)",
+            "nullable": false
+          },
+          "keywords": {
+            "type": "json",
+            "nullable": false
+          },
+          "excluded_keywords": {
+            "type": "json",
+            "nullable": false
+          },
+          "preferences": {
+            "type": "json",
+            "nullable": false
+          },
+          "condition_grade": {
+            "type": "character varying(20)",
+            "nullable": true
+          },
+          "status": {
+            "type": "character varying(20)",
+            "nullable": false
+          },
+          "completed_item_id": {
+            "type": "character varying(36)",
+            "nullable": true
+          },
+          "embedding": {
+            "type": "vector(1536)",
+            "nullable": true
+          },
+          "embedding_model": {
+            "type": "character varying(100)",
+            "nullable": false
+          },
+          "created_at": {
+            "type": "timestamp without time zone",
+            "nullable": false
+          },
+          "condition_version": {
+            "type": "character varying(36)",
+            "nullable": false
+          }
+        },
+        "constraints": [
+          {
+            "kind": "f",
+            "definition": "FOREIGN KEY (buyer_id) REFERENCES users(id)",
+            "validated": true
+          },
+          {
+            "kind": "f",
+            "definition": "FOREIGN KEY (completed_item_id) REFERENCES items(id)",
+            "validated": true
+          },
+          {
+            "kind": "p",
+            "definition": "PRIMARY KEY (id)",
+            "validated": true
+          }
+        ],
+        "rows": 15,
+        "unique_indexes": [
+          "CREATE UNIQUE INDEX buyer_intents_pkey ON public.buyer_intents USING btree (id)"
+        ]
+      },
+      "chat_attachments": {
+        "columns": {
+          "path": {
+            "type": "character varying(200)",
+            "nullable": false
+          },
+          "message_id": {
+            "type": "character varying(36)",
+            "nullable": false
+          },
+          "position": {
+            "type": "integer",
+            "nullable": false
+          }
+        },
+        "constraints": [
+          {
+            "kind": "f",
+            "definition": "FOREIGN KEY (message_id) REFERENCES chat_messages(id) ON DELETE CASCADE",
+            "validated": true
+          },
+          {
+            "kind": "f",
+            "definition": "FOREIGN KEY (path) REFERENCES uploads(path) ON DELETE CASCADE",
+            "validated": true
+          },
+          {
+            "kind": "p",
+            "definition": "PRIMARY KEY (path)",
+            "validated": true
+          }
+        ],
+        "rows": 0,
+        "unique_indexes": [
+          "CREATE UNIQUE INDEX chat_attachments_pkey ON public.chat_attachments USING btree (path)"
+        ]
+      },
+      "chat_email_queue": {
+        "columns": {
+          "conversation_id": {
+            "type": "character varying(36)",
+            "nullable": false
+          },
+          "recipient_id": {
+            "type": "character varying(36)",
+            "nullable": false
+          },
+          "next_attempt_at": {
+            "type": "timestamp without time zone",
+            "nullable": false
+          },
+          "attempts": {
+            "type": "integer",
+            "nullable": false
+          },
+          "last_sent_at": {
+            "type": "timestamp without time zone",
+            "nullable": true
+          },
+          "lease_token": {
+            "type": "character varying(36)",
+            "nullable": true
+          },
+          "lease_until": {
+            "type": "timestamp without time zone",
+            "nullable": true
+          }
+        },
+        "constraints": [
+          {
+            "kind": "f",
+            "definition": "FOREIGN KEY (conversation_id) REFERENCES conversations(id) ON DELETE CASCADE",
+            "validated": true
+          },
+          {
+            "kind": "f",
+            "definition": "FOREIGN KEY (recipient_id) REFERENCES users(id) ON DELETE CASCADE",
+            "validated": true
+          },
+          {
+            "kind": "p",
+            "definition": "PRIMARY KEY (conversation_id, recipient_id)",
+            "validated": true
+          }
+        ],
+        "rows": 9,
+        "unique_indexes": [
+          "CREATE UNIQUE INDEX chat_email_queue_pkey ON public.chat_email_queue USING btree (conversation_id, recipient_id)"
+        ]
+      },
+      "chat_email_receipts": {
+        "columns": {
+          "message_id": {
+            "type": "character varying(36)",
+            "nullable": false
+          },
+          "recipient_id": {
+            "type": "character varying(36)",
+            "nullable": false
+          },
+          "sent_at": {
+            "type": "timestamp without time zone",
+            "nullable": false
+          }
+        },
+        "constraints": [
+          {
+            "kind": "f",
+            "definition": "FOREIGN KEY (message_id) REFERENCES chat_messages(id) ON DELETE CASCADE",
+            "validated": true
+          },
+          {
+            "kind": "f",
+            "definition": "FOREIGN KEY (recipient_id) REFERENCES users(id) ON DELETE CASCADE",
+            "validated": true
+          },
+          {
+            "kind": "p",
+            "definition": "PRIMARY KEY (message_id, recipient_id)",
+            "validated": true
+          }
+        ],
+        "rows": 15,
+        "unique_indexes": [
+          "CREATE UNIQUE INDEX chat_email_receipts_pkey ON public.chat_email_receipts USING btree (message_id, recipient_id)"
+        ]
+      },
+      "chat_messages": {
+        "columns": {
+          "id": {
+            "type": "character varying(36)",
+            "nullable": false
+          },
+          "conversation_id": {
+            "type": "character varying(36)",
+            "nullable": false
+          },
+          "sender_id": {
+            "type": "character varying(36)",
+            "nullable": false
+          },
+          "body": {
+            "type": "text",
+            "nullable": false
+          },
+          "created_at": {
+            "type": "timestamp without time zone",
+            "nullable": false
+          },
+          "read_at": {
+            "type": "timestamp without time zone",
+            "nullable": true
+          },
+          "hidden_at": {
+            "type": "timestamp without time zone",
+            "nullable": true
+          }
+        },
+        "constraints": [
+          {
+            "kind": "f",
+            "definition": "FOREIGN KEY (conversation_id) REFERENCES conversations(id)",
+            "validated": true
+          },
+          {
+            "kind": "f",
+            "definition": "FOREIGN KEY (sender_id) REFERENCES users(id)",
+            "validated": true
+          },
+          {
+            "kind": "p",
+            "definition": "PRIMARY KEY (id)",
+            "validated": true
+          }
+        ],
+        "rows": 26,
+        "unique_indexes": [
+          "CREATE UNIQUE INDEX chat_messages_pkey ON public.chat_messages USING btree (id)"
+        ]
+      },
+      "chat_reports": {
+        "columns": {
+          "id": {
+            "type": "character varying(36)",
+            "nullable": false
+          },
+          "reporter_id": {
+            "type": "character varying(36)",
+            "nullable": false
+          },
+          "message_id": {
+            "type": "character varying(36)",
+            "nullable": false
+          },
+          "reason": {
+            "type": "text",
+            "nullable": false
+          },
+          "status": {
+            "type": "character varying(20)",
+            "nullable": false
+          },
+          "created_at": {
+            "type": "timestamp without time zone",
+            "nullable": false
+          },
+          "reviewed_at": {
+            "type": "timestamp without time zone",
+            "nullable": true
+          }
+        },
+        "constraints": [
+          {
+            "kind": "f",
+            "definition": "FOREIGN KEY (message_id) REFERENCES chat_messages(id)",
+            "validated": true
+          },
+          {
+            "kind": "f",
+            "definition": "FOREIGN KEY (reporter_id) REFERENCES users(id)",
+            "validated": true
+          },
+          {
+            "kind": "p",
+            "definition": "PRIMARY KEY (id)",
+            "validated": true
+          },
+          {
+            "kind": "u",
+            "definition": "UNIQUE (reporter_id, message_id)",
+            "validated": true
+          }
+        ],
+        "rows": 0,
+        "unique_indexes": [
+          "CREATE UNIQUE INDEX chat_reports_pkey ON public.chat_reports USING btree (id)",
+          "CREATE UNIQUE INDEX chat_reports_reporter_id_message_id_key ON public.chat_reports USING btree (reporter_id, message_id)"
+        ]
+      },
+      "conversations": {
+        "columns": {
+          "id": {
+            "type": "character varying(36)",
+            "nullable": false
+          },
+          "item_id": {
+            "type": "character varying(36)",
+            "nullable": false
+          },
+          "buyer_id": {
+            "type": "character varying(36)",
+            "nullable": false
+          },
+          "seller_id": {
+            "type": "character varying(36)",
+            "nullable": false
+          },
+          "created_at": {
+            "type": "timestamp without time zone",
+            "nullable": false
+          },
+          "last_message_at": {
+            "type": "timestamp without time zone",
+            "nullable": false
+          },
+          "deal_status": {
+            "type": "character varying(20)",
+            "nullable": false
+          },
+          "buyer_deleted_at": {
+            "type": "timestamp without time zone",
+            "nullable": true
+          },
+          "seller_deleted_at": {
+            "type": "timestamp without time zone",
+            "nullable": true
+          }
+        },
+        "constraints": [
+          {
+            "kind": "f",
+            "definition": "FOREIGN KEY (buyer_id) REFERENCES users(id)",
+            "validated": true
+          },
+          {
+            "kind": "f",
+            "definition": "FOREIGN KEY (item_id) REFERENCES items(id)",
+            "validated": true
+          },
+          {
+            "kind": "f",
+            "definition": "FOREIGN KEY (seller_id) REFERENCES users(id)",
+            "validated": true
+          },
+          {
+            "kind": "p",
+            "definition": "PRIMARY KEY (id)",
+            "validated": true
+          },
+          {
+            "kind": "u",
+            "definition": "UNIQUE (item_id, buyer_id)",
+            "validated": true
+          }
+        ],
+        "rows": 7,
+        "unique_indexes": [
+          "CREATE UNIQUE INDEX conversations_item_id_buyer_id_key ON public.conversations USING btree (item_id, buyer_id)",
+          "CREATE UNIQUE INDEX conversations_pkey ON public.conversations USING btree (id)"
+        ]
+      },
+      "email_challenges": {
+        "columns": {
+          "email": {
+            "type": "character varying(254)",
+            "nullable": false
+          },
+          "challenge_id": {
+            "type": "character varying(36)",
+            "nullable": false
+          },
+          "code_hash": {
+            "type": "character varying(64)",
+            "nullable": false
+          },
+          "expires_at": {
+            "type": "timestamp without time zone",
+            "nullable": false
+          },
+          "sent_at": {
+            "type": "timestamp without time zone",
+            "nullable": false
+          },
+          "window_started_at": {
+            "type": "timestamp without time zone",
+            "nullable": false
+          },
+          "sends_in_window": {
+            "type": "integer",
+            "nullable": false
+          },
+          "attempts": {
+            "type": "integer",
+            "nullable": false
+          }
+        },
+        "constraints": [
+          {
+            "kind": "p",
+            "definition": "PRIMARY KEY (email)",
+            "validated": true
+          }
+        ],
+        "rows": 8,
+        "unique_indexes": [
+          "CREATE UNIQUE INDEX email_challenges_pkey ON public.email_challenges USING btree (email)"
+        ]
+      },
+      "favorites": {
+        "columns": {
+          "user_id": {
+            "type": "character varying(36)",
+            "nullable": false
+          },
+          "item_id": {
+            "type": "character varying(36)",
+            "nullable": false
+          }
+        },
+        "constraints": [
+          {
+            "kind": "f",
+            "definition": "FOREIGN KEY (item_id) REFERENCES items(id)",
+            "validated": true
+          },
+          {
+            "kind": "f",
+            "definition": "FOREIGN KEY (user_id) REFERENCES users(id)",
+            "validated": true
+          },
+          {
+            "kind": "p",
+            "definition": "PRIMARY KEY (user_id, item_id)",
+            "validated": true
+          }
+        ],
+        "rows": 0,
+        "unique_indexes": [
+          "CREATE UNIQUE INDEX favorites_pkey ON public.favorites USING btree (user_id, item_id)"
+        ]
+      },
+      "feedback_attachments": {
+        "columns": {
+          "path": {
+            "type": "character varying(200)",
+            "nullable": false
+          },
+          "feedback_id": {
+            "type": "character varying(36)",
+            "nullable": true
+          },
+          "user_id": {
+            "type": "character varying(36)",
+            "nullable": false
+          },
+          "created_at": {
+            "type": "timestamp without time zone",
+            "nullable": false
+          }
+        },
+        "constraints": [
+          {
+            "kind": "f",
+            "definition": "FOREIGN KEY (feedback_id) REFERENCES feedbacks(id)",
+            "validated": true
+          },
+          {
+            "kind": "f",
+            "definition": "FOREIGN KEY (path) REFERENCES uploads(path)",
+            "validated": true
+          },
+          {
+            "kind": "f",
+            "definition": "FOREIGN KEY (user_id) REFERENCES users(id)",
+            "validated": true
+          },
+          {
+            "kind": "p",
+            "definition": "PRIMARY KEY (path)",
+            "validated": true
+          }
+        ],
+        "rows": 0,
+        "unique_indexes": [
+          "CREATE UNIQUE INDEX feedback_attachments_pkey ON public.feedback_attachments USING btree (path)"
+        ]
+      },
+      "feedback_notices": {
+        "columns": {
+          "id": {
+            "type": "character varying(36)",
+            "nullable": false
+          },
+          "user_id": {
+            "type": "character varying(36)",
+            "nullable": false
+          },
+          "feedback_id": {
+            "type": "character varying(36)",
+            "nullable": false
+          },
+          "body": {
+            "type": "character varying(200)",
+            "nullable": false
+          },
+          "is_read": {
+            "type": "boolean",
+            "nullable": false
+          },
+          "created_at": {
+            "type": "timestamp without time zone",
+            "nullable": false
+          }
+        },
+        "constraints": [
+          {
+            "kind": "f",
+            "definition": "FOREIGN KEY (feedback_id) REFERENCES feedbacks(id)",
+            "validated": true
+          },
+          {
+            "kind": "f",
+            "definition": "FOREIGN KEY (user_id) REFERENCES users(id)",
+            "validated": true
+          },
+          {
+            "kind": "p",
+            "definition": "PRIMARY KEY (id)",
+            "validated": true
+          }
+        ],
+        "rows": 0,
+        "unique_indexes": [
+          "CREATE UNIQUE INDEX feedback_notices_pkey ON public.feedback_notices USING btree (id)"
+        ]
+      },
+      "feedback_replies": {
+        "columns": {
+          "id": {
+            "type": "character varying(36)",
+            "nullable": false
+          },
+          "feedback_id": {
+            "type": "character varying(36)",
+            "nullable": false
+          },
+          "author_id": {
+            "type": "character varying(36)",
+            "nullable": false
+          },
+          "is_staff": {
+            "type": "boolean",
+            "nullable": false
+          },
+          "body": {
+            "type": "text",
+            "nullable": false
+          },
+          "status": {
+            "type": "character varying(20)",
+            "nullable": true
+          },
+          "created_at": {
+            "type": "timestamp without time zone",
+            "nullable": false
+          }
+        },
+        "constraints": [
+          {
+            "kind": "f",
+            "definition": "FOREIGN KEY (author_id) REFERENCES users(id)",
+            "validated": true
+          },
+          {
+            "kind": "f",
+            "definition": "FOREIGN KEY (feedback_id) REFERENCES feedbacks(id)",
+            "validated": true
+          },
+          {
+            "kind": "p",
+            "definition": "PRIMARY KEY (id)",
+            "validated": true
+          }
+        ],
+        "rows": 0,
+        "unique_indexes": [
+          "CREATE UNIQUE INDEX feedback_replies_pkey ON public.feedback_replies USING btree (id)"
+        ]
+      },
+      "feedbacks": {
+        "columns": {
+          "id": {
+            "type": "character varying(36)",
+            "nullable": false
+          },
+          "user_id": {
+            "type": "character varying(36)",
+            "nullable": false
+          },
+          "category": {
+            "type": "character varying(20)",
+            "nullable": false
+          },
+          "body": {
+            "type": "text",
+            "nullable": false
+          },
+          "page_path": {
+            "type": "character varying(500)",
+            "nullable": false
+          },
+          "status": {
+            "type": "character varying(20)",
+            "nullable": false
+          },
+          "created_at": {
+            "type": "timestamp without time zone",
+            "nullable": false
+          },
+          "updated_at": {
+            "type": "timestamp without time zone",
+            "nullable": false
+          }
+        },
+        "constraints": [
+          {
+            "kind": "f",
+            "definition": "FOREIGN KEY (user_id) REFERENCES users(id)",
+            "validated": true
+          },
+          {
+            "kind": "p",
+            "definition": "PRIMARY KEY (id)",
+            "validated": true
+          }
+        ],
+        "rows": 0,
+        "unique_indexes": [
+          "CREATE UNIQUE INDEX feedbacks_pkey ON public.feedbacks USING btree (id)"
+        ]
+      },
+      "item_drafts": {
+        "columns": {
+          "id": {
+            "type": "character varying(36)",
+            "nullable": false
+          },
+          "seller_id": {
+            "type": "character varying(36)",
+            "nullable": false
+          },
+          "raw": {
+            "type": "text",
+            "nullable": false
+          },
+          "title": {
+            "type": "character varying(120)",
+            "nullable": true
+          },
+          "description": {
+            "type": "text",
+            "nullable": true
+          },
+          "category": {
+            "type": "character varying(30)",
+            "nullable": true
+          },
+          "price_cents": {
+            "type": "integer",
+            "nullable": true
+          },
+          "campus": {
+            "type": "character varying(30)",
+            "nullable": false
+          },
+          "condition_grade": {
+            "type": "character varying(20)",
+            "nullable": false
+          },
+          "tags": {
+            "type": "json",
+            "nullable": false
+          },
+          "images": {
+            "type": "json",
+            "nullable": false
+          },
+          "clarification": {
+            "type": "text",
+            "nullable": true
+          },
+          "created_at": {
+            "type": "timestamp without time zone",
+            "nullable": false
+          },
+          "updated_at": {
+            "type": "timestamp without time zone",
+            "nullable": false
+          },
+          "text_telemetry": {
+            "type": "json",
+            "nullable": true
+          }
+        },
+        "constraints": [
+          {
+            "kind": "f",
+            "definition": "FOREIGN KEY (seller_id) REFERENCES users(id)",
+            "validated": true
+          },
+          {
+            "kind": "p",
+            "definition": "PRIMARY KEY (id)",
+            "validated": true
+          }
+        ],
+        "rows": 3,
+        "unique_indexes": [
+          "CREATE UNIQUE INDEX item_drafts_pkey ON public.item_drafts USING btree (id)"
+        ]
+      },
+      "items": {
+        "columns": {
+          "id": {
+            "type": "character varying(36)",
+            "nullable": false
+          },
+          "seller_id": {
+            "type": "character varying(36)",
+            "nullable": false
+          },
+          "title": {
+            "type": "character varying(120)",
+            "nullable": false
+          },
+          "description": {
+            "type": "text",
+            "nullable": false
+          },
+          "category": {
+            "type": "character varying(30)",
+            "nullable": false
+          },
+          "tags": {
+            "type": "json",
+            "nullable": false
+          },
+          "price_cents": {
+            "type": "integer",
+            "nullable": false
+          },
+          "campus": {
+            "type": "character varying(30)",
+            "nullable": false
+          },
+          "condition_grade": {
+            "type": "character varying(20)",
+            "nullable": false
+          },
+          "images": {
+            "type": "json",
+            "nullable": false
+          },
+          "art": {
+            "type": "character varying(30)",
+            "nullable": false
+          },
+          "status": {
+            "type": "character varying(20)",
+            "nullable": false
+          },
+          "embedding": {
+            "type": "vector(1536)",
+            "nullable": true
+          },
+          "embedding_model": {
+            "type": "character varying(100)",
+            "nullable": false
+          },
+          "created_at": {
+            "type": "timestamp without time zone",
+            "nullable": false
+          }
+        },
+        "constraints": [
+          {
+            "kind": "f",
+            "definition": "FOREIGN KEY (seller_id) REFERENCES users(id)",
+            "validated": true
+          },
+          {
+            "kind": "p",
+            "definition": "PRIMARY KEY (id)",
+            "validated": true
+          }
+        ],
+        "rows": 21,
+        "unique_indexes": [
+          "CREATE UNIQUE INDEX items_pkey ON public.items USING btree (id)"
+        ]
+      },
+      "login_sessions": {
+        "columns": {
+          "token_hash": {
+            "type": "character varying(64)",
+            "nullable": false
+          },
+          "user_id": {
+            "type": "character varying(36)",
+            "nullable": false
+          },
+          "expires_at": {
+            "type": "timestamp without time zone",
+            "nullable": false
+          },
+          "created_at": {
+            "type": "timestamp without time zone",
+            "nullable": true
+          },
+          "refreshed_at": {
+            "type": "timestamp without time zone",
+            "nullable": true
+          }
+        },
+        "constraints": [
+          {
+            "kind": "f",
+            "definition": "FOREIGN KEY (user_id) REFERENCES users(id)",
+            "validated": true
+          },
+          {
+            "kind": "p",
+            "definition": "PRIMARY KEY (token_hash)",
+            "validated": true
+          }
+        ],
+        "rows": 102,
+        "unique_indexes": [
+          "CREATE UNIQUE INDEX login_sessions_pkey ON public.login_sessions USING btree (token_hash)"
+        ]
+      },
+      "match_jobs": {
+        "columns": {
+          "id": {
+            "type": "character varying(36)",
+            "nullable": false
+          },
+          "kind": {
+            "type": "character varying(20)",
+            "nullable": false
+          },
+          "target_id": {
+            "type": "character varying(36)",
+            "nullable": false
+          },
+          "item_id": {
+            "type": "character varying(36)",
+            "nullable": true
+          },
+          "status": {
+            "type": "character varying(20)",
+            "nullable": false
+          },
+          "attempts": {
+            "type": "integer",
+            "nullable": false
+          },
+          "available_at": {
+            "type": "timestamp without time zone",
+            "nullable": false
+          },
+          "created_at": {
+            "type": "timestamp without time zone",
+            "nullable": false
+          },
+          "error_code": {
+            "type": "character varying(40)",
+            "nullable": false
+          }
+        },
+        "constraints": [
+          {
+            "kind": "p",
+            "definition": "PRIMARY KEY (id)",
+            "validated": true
+          }
+        ],
+        "rows": 67,
+        "unique_indexes": [
+          "CREATE UNIQUE INDEX match_jobs_pkey ON public.match_jobs USING btree (id)"
+        ]
+      },
+      "match_notifications": {
+        "columns": {
+          "id": {
+            "type": "character varying(36)",
+            "nullable": false
+          },
+          "buyer_id": {
+            "type": "character varying(36)",
+            "nullable": false
+          },
+          "intent_id": {
+            "type": "character varying(36)",
+            "nullable": false
+          },
+          "item_id": {
+            "type": "character varying(36)",
+            "nullable": false
+          },
+          "score": {
+            "type": "double precision",
+            "nullable": false
+          },
+          "reason": {
+            "type": "text",
+            "nullable": false
+          },
+          "verdict": {
+            "type": "character varying(20)",
+            "nullable": false
+          },
+          "questions": {
+            "type": "json",
+            "nullable": false
+          },
+          "evidence": {
+            "type": "json",
+            "nullable": false
+          },
+          "review_mode": {
+            "type": "character varying(20)",
+            "nullable": false
+          },
+          "is_read": {
+            "type": "boolean",
+            "nullable": false
+          },
+          "created_at": {
+            "type": "timestamp without time zone",
+            "nullable": false
+          }
+        },
+        "constraints": [
+          {
+            "kind": "f",
+            "definition": "FOREIGN KEY (buyer_id) REFERENCES users(id)",
+            "validated": true
+          },
+          {
+            "kind": "f",
+            "definition": "FOREIGN KEY (intent_id) REFERENCES buyer_intents(id)",
+            "validated": true
+          },
+          {
+            "kind": "f",
+            "definition": "FOREIGN KEY (item_id) REFERENCES items(id)",
+            "validated": true
+          },
+          {
+            "kind": "p",
+            "definition": "PRIMARY KEY (id)",
+            "validated": true
+          },
+          {
+            "kind": "u",
+            "definition": "UNIQUE (intent_id, item_id)",
+            "validated": true
+          }
+        ],
+        "rows": 7,
+        "unique_indexes": [
+          "CREATE UNIQUE INDEX match_notifications_intent_id_item_id_key ON public.match_notifications USING btree (intent_id, item_id)",
+          "CREATE UNIQUE INDEX match_notifications_pkey ON public.match_notifications USING btree (id)"
+        ]
+      },
+      "page_dwell_logs": {
+        "columns": {
+          "id": {
+            "type": "character varying(36)",
+            "nullable": false
+          },
+          "vid": {
+            "type": "character varying(64)",
+            "nullable": false
+          },
+          "user_id": {
+            "type": "character varying(36)",
+            "nullable": true
+          },
+          "page": {
+            "type": "character varying(64)",
+            "nullable": false
+          },
+          "item_id": {
+            "type": "character varying(36)",
+            "nullable": true
+          },
+          "duration_seconds": {
+            "type": "integer",
+            "nullable": false
+          },
+          "created_at": {
+            "type": "timestamp without time zone",
+            "nullable": false
+          }
+        },
+        "constraints": [
+          {
+            "kind": "f",
+            "definition": "FOREIGN KEY (item_id) REFERENCES items(id) ON DELETE CASCADE",
+            "validated": true
+          },
+          {
+            "kind": "f",
+            "definition": "FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE SET NULL",
+            "validated": true
+          },
+          {
+            "kind": "p",
+            "definition": "PRIMARY KEY (id)",
+            "validated": true
+          }
+        ],
+        "rows": 2012,
+        "unique_indexes": [
+          "CREATE UNIQUE INDEX page_dwell_logs_pkey ON public.page_dwell_logs USING btree (id)"
+        ]
+      },
+      "password_attempts": {
+        "columns": {
+          "key": {
+            "type": "character varying(80)",
+            "nullable": false
+          },
+          "attempts": {
+            "type": "integer",
+            "nullable": false
+          },
+          "window_started_at": {
+            "type": "timestamp without time zone",
+            "nullable": false
+          }
+        },
+        "constraints": [
+          {
+            "kind": "p",
+            "definition": "PRIMARY KEY (key)",
+            "validated": true
+          }
+        ],
+        "rows": 0,
+        "unique_indexes": [
+          "CREATE UNIQUE INDEX password_attempts_pkey ON public.password_attempts USING btree (key)"
+        ]
+      },
+      "recall_embedding_cache": {
+        "columns": {
+          "key": {
+            "type": "character varying(64)",
+            "nullable": false
+          },
+          "vector": {
+            "type": "json",
+            "nullable": false
+          }
+        },
+        "constraints": [
+          {
+            "kind": "p",
+            "definition": "PRIMARY KEY (key)",
+            "validated": true
+          }
+        ],
+        "rows": 0,
+        "unique_indexes": [
+          "CREATE UNIQUE INDEX recall_embedding_cache_pkey ON public.recall_embedding_cache USING btree (key)"
+        ]
+      },
+      "recall_rounds": {
+        "columns": {
+          "id": {
+            "type": "character varying(36)",
+            "nullable": false
+          },
+          "intent_id": {
+            "type": "character varying(36)",
+            "nullable": false
+          },
+          "condition_version": {
+            "type": "character varying(36)",
+            "nullable": false
+          },
+          "job_id": {
+            "type": "character varying(36)",
+            "nullable": true
+          },
+          "captured_at": {
+            "type": "timestamp without time zone",
+            "nullable": false
+          },
+          "completed_at": {
+            "type": "timestamp without time zone",
+            "nullable": true
+          },
+          "scoped_item_id": {
+            "type": "character varying(36)",
+            "nullable": true
+          },
+          "spec": {
+            "type": "json",
+            "nullable": false
+          },
+          "inventory": {
+            "type": "json",
+            "nullable": false
+          },
+          "candidate_limit": {
+            "type": "integer",
+            "nullable": false
+          },
+          "threshold": {
+            "type": "double precision",
+            "nullable": false
+          },
+          "served_ids": {
+            "type": "json",
+            "nullable": false
+          },
+          "keyword_ids": {
+            "type": "json",
+            "nullable": false
+          },
+          "vector_ids": {
+            "type": "json",
+            "nullable": true
+          },
+          "review_verdicts": {
+            "type": "json",
+            "nullable": false
+          },
+          "review_status": {
+            "type": "character varying(20)",
+            "nullable": false
+          },
+          "review_variant": {
+            "type": "character varying(20)",
+            "nullable": false
+          },
+          "shadow_model": {
+            "type": "character varying(100)",
+            "nullable": false
+          },
+          "shadow_status": {
+            "type": "character varying(24)",
+            "nullable": false
+          },
+          "shadow_attempts": {
+            "type": "integer",
+            "nullable": false
+          },
+          "shadow_next_at": {
+            "type": "timestamp without time zone",
+            "nullable": false
+          }
+        },
+        "constraints": [
+          {
+            "kind": "f",
+            "definition": "FOREIGN KEY (intent_id) REFERENCES buyer_intents(id)",
+            "validated": true
+          },
+          {
+            "kind": "p",
+            "definition": "PRIMARY KEY (id)",
+            "validated": true
+          }
+        ],
+        "rows": 7,
+        "unique_indexes": [
+          "CREATE UNIQUE INDEX recall_rounds_pkey ON public.recall_rounds USING btree (id)"
+        ]
+      },
+      "recall_selections": {
+        "columns": {
+          "id": {
+            "type": "character varying(36)",
+            "nullable": false
+          },
+          "intent_id": {
+            "type": "character varying(36)",
+            "nullable": false
+          },
+          "condition_version": {
+            "type": "character varying(36)",
+            "nullable": false
+          },
+          "item_id": {
+            "type": "character varying(36)",
+            "nullable": false
+          },
+          "round_id": {
+            "type": "character varying(36)",
+            "nullable": true
+          },
+          "status": {
+            "type": "character varying(24)",
+            "nullable": false
+          },
+          "source": {
+            "type": "character varying(20)",
+            "nullable": false
+          },
+          "selected_at": {
+            "type": "timestamp without time zone",
+            "nullable": false
+          }
+        },
+        "constraints": [
+          {
+            "kind": "f",
+            "definition": "FOREIGN KEY (intent_id) REFERENCES buyer_intents(id)",
+            "validated": true
+          },
+          {
+            "kind": "f",
+            "definition": "FOREIGN KEY (item_id) REFERENCES items(id)",
+            "validated": true
+          },
+          {
+            "kind": "f",
+            "definition": "FOREIGN KEY (round_id) REFERENCES recall_rounds(id)",
+            "validated": true
+          },
+          {
+            "kind": "p",
+            "definition": "PRIMARY KEY (id)",
+            "validated": true
+          },
+          {
+            "kind": "u",
+            "definition": "UNIQUE (intent_id, condition_version, item_id)",
+            "validated": true
+          }
+        ],
+        "rows": 0,
+        "unique_indexes": [
+          "CREATE UNIQUE INDEX recall_selections_intent_id_condition_version_item_id_key ON public.recall_selections USING btree (intent_id, condition_version, item_id)",
+          "CREATE UNIQUE INDEX recall_selections_pkey ON public.recall_selections USING btree (id)"
+        ]
+      },
+      "reports": {
+        "columns": {
+          "id": {
+            "type": "character varying(36)",
+            "nullable": false
+          },
+          "reporter_id": {
+            "type": "character varying(36)",
+            "nullable": false
+          },
+          "item_id": {
+            "type": "character varying(36)",
+            "nullable": false
+          },
+          "reason": {
+            "type": "text",
+            "nullable": false
+          },
+          "risk": {
+            "type": "character varying(20)",
+            "nullable": false
+          },
+          "evidence": {
+            "type": "json",
+            "nullable": false
+          },
+          "status": {
+            "type": "character varying(20)",
+            "nullable": false
+          },
+          "created_at": {
+            "type": "timestamp without time zone",
+            "nullable": false
+          }
+        },
+        "constraints": [
+          {
+            "kind": "f",
+            "definition": "FOREIGN KEY (item_id) REFERENCES items(id)",
+            "validated": true
+          },
+          {
+            "kind": "f",
+            "definition": "FOREIGN KEY (reporter_id) REFERENCES users(id)",
+            "validated": true
+          },
+          {
+            "kind": "p",
+            "definition": "PRIMARY KEY (id)",
+            "validated": true
+          }
+        ],
+        "rows": 0,
+        "unique_indexes": [
+          "CREATE UNIQUE INDEX reports_pkey ON public.reports USING btree (id)"
+        ]
+      },
+      "sale_feedback": {
+        "columns": {
+          "id": {
+            "type": "character varying(36)",
+            "nullable": false
+          },
+          "reporter_id": {
+            "type": "character varying(36)",
+            "nullable": false
+          },
+          "item_id": {
+            "type": "character varying(36)",
+            "nullable": false
+          },
+          "status": {
+            "type": "character varying(20)",
+            "nullable": false
+          },
+          "created_at": {
+            "type": "timestamp without time zone",
+            "nullable": false
+          },
+          "read_at": {
+            "type": "timestamp without time zone",
+            "nullable": true
+          }
+        },
+        "constraints": [
+          {
+            "kind": "f",
+            "definition": "FOREIGN KEY (item_id) REFERENCES items(id)",
+            "validated": true
+          },
+          {
+            "kind": "f",
+            "definition": "FOREIGN KEY (reporter_id) REFERENCES users(id)",
+            "validated": true
+          },
+          {
+            "kind": "p",
+            "definition": "PRIMARY KEY (id)",
+            "validated": true
+          },
+          {
+            "kind": "u",
+            "definition": "UNIQUE (reporter_id, item_id)",
+            "validated": true
+          }
+        ],
+        "rows": 6,
+        "unique_indexes": [
+          "CREATE UNIQUE INDEX sale_feedback_pkey ON public.sale_feedback USING btree (id)",
+          "CREATE UNIQUE INDEX sale_feedback_reporter_id_item_id_key ON public.sale_feedback USING btree (reporter_id, item_id)"
+        ]
+      },
+      "trade_reviews": {
+        "columns": {
+          "id": {
+            "type": "character varying(36)",
+            "nullable": false
+          },
+          "conversation_id": {
+            "type": "character varying(36)",
+            "nullable": false
+          },
+          "item_id": {
+            "type": "character varying(36)",
+            "nullable": false
+          },
+          "reviewer_id": {
+            "type": "character varying(36)",
+            "nullable": false
+          },
+          "reviewee_id": {
+            "type": "character varying(36)",
+            "nullable": false
+          },
+          "rating": {
+            "type": "integer",
+            "nullable": false
+          },
+          "body": {
+            "type": "text",
+            "nullable": false
+          },
+          "tags": {
+            "type": "json",
+            "nullable": false
+          },
+          "created_at": {
+            "type": "timestamp without time zone",
+            "nullable": false
+          }
+        },
+        "constraints": [
+          {
+            "kind": "f",
+            "definition": "FOREIGN KEY (conversation_id) REFERENCES conversations(id)",
+            "validated": true
+          },
+          {
+            "kind": "f",
+            "definition": "FOREIGN KEY (item_id) REFERENCES items(id)",
+            "validated": true
+          },
+          {
+            "kind": "f",
+            "definition": "FOREIGN KEY (reviewee_id) REFERENCES users(id)",
+            "validated": true
+          },
+          {
+            "kind": "f",
+            "definition": "FOREIGN KEY (reviewer_id) REFERENCES users(id)",
+            "validated": true
+          },
+          {
+            "kind": "p",
+            "definition": "PRIMARY KEY (id)",
+            "validated": true
+          },
+          {
+            "kind": "u",
+            "definition": "UNIQUE (conversation_id, reviewer_id)",
+            "validated": true
+          }
+        ],
+        "rows": 0,
+        "unique_indexes": [
+          "CREATE UNIQUE INDEX trade_reviews_conversation_id_reviewer_id_key ON public.trade_reviews USING btree (conversation_id, reviewer_id)",
+          "CREATE UNIQUE INDEX trade_reviews_pkey ON public.trade_reviews USING btree (id)"
+        ]
+      },
+      "uploads": {
+        "columns": {
+          "path": {
+            "type": "character varying(200)",
+            "nullable": false
+          },
+          "user_id": {
+            "type": "character varying(36)",
+            "nullable": false
+          }
+        },
+        "constraints": [
+          {
+            "kind": "f",
+            "definition": "FOREIGN KEY (user_id) REFERENCES users(id)",
+            "validated": true
+          },
+          {
+            "kind": "p",
+            "definition": "PRIMARY KEY (path)",
+            "validated": true
+          }
+        ],
+        "rows": 43,
+        "unique_indexes": [
+          "CREATE UNIQUE INDEX uploads_pkey ON public.uploads USING btree (path)"
+        ]
+      },
+      "user_blocks": {
+        "columns": {
+          "blocker_id": {
+            "type": "character varying(36)",
+            "nullable": false
+          },
+          "blocked_id": {
+            "type": "character varying(36)",
+            "nullable": false
+          },
+          "created_at": {
+            "type": "timestamp without time zone",
+            "nullable": false
+          }
+        },
+        "constraints": [
+          {
+            "kind": "f",
+            "definition": "FOREIGN KEY (blocked_id) REFERENCES users(id)",
+            "validated": true
+          },
+          {
+            "kind": "f",
+            "definition": "FOREIGN KEY (blocker_id) REFERENCES users(id)",
+            "validated": true
+          },
+          {
+            "kind": "p",
+            "definition": "PRIMARY KEY (blocker_id, blocked_id)",
+            "validated": true
+          }
+        ],
+        "rows": 0,
+        "unique_indexes": [
+          "CREATE UNIQUE INDEX user_blocks_pkey ON public.user_blocks USING btree (blocker_id, blocked_id)"
+        ]
+      },
+      "users": {
+        "columns": {
+          "id": {
+            "type": "character varying(36)",
+            "nullable": false
+          },
+          "nickname": {
+            "type": "character varying(50)",
+            "nullable": false
+          },
+          "campus": {
+            "type": "character varying(30)",
+            "nullable": false
+          },
+          "role": {
+            "type": "character varying(20)",
+            "nullable": false
+          },
+          "contact": {
+            "type": "character varying(100)",
+            "nullable": false
+          },
+          "email": {
+            "type": "character varying(254)",
+            "nullable": true
+          },
+          "password_hash": {
+            "type": "character varying(255)",
+            "nullable": true
+          },
+          "bio": {
+            "type": "character varying(160)",
+            "nullable": false
+          },
+          "avatar_color": {
+            "type": "character varying(20)",
+            "nullable": false
+          },
+          "email_notifications": {
+            "type": "boolean",
+            "nullable": false
+          },
+          "created_at": {
+            "type": "timestamp without time zone",
+            "nullable": false
+          }
+        },
+        "constraints": [
+          {
+            "kind": "p",
+            "definition": "PRIMARY KEY (id)",
+            "validated": true
+          },
+          {
+            "kind": "u",
+            "definition": "UNIQUE (email)",
+            "validated": true
+          }
+        ],
+        "rows": 44,
+        "unique_indexes": [
+          "CREATE UNIQUE INDEX uq_users_email ON public.users USING btree (email)",
+          "CREATE UNIQUE INDEX users_email_key ON public.users USING btree (email)",
+          "CREATE UNIQUE INDEX users_pkey ON public.users USING btree (id)"
+        ]
+      },
+      "visitor_events": {
+        "columns": {
+          "id": {
+            "type": "character varying(36)",
+            "nullable": false
+          },
+          "vid": {
+            "type": "character varying(32)",
+            "nullable": false
+          },
+          "event_type": {
+            "type": "character varying(30)",
+            "nullable": false
+          },
+          "created_at": {
+            "type": "timestamp without time zone",
+            "nullable": false
+          }
+        },
+        "constraints": [
+          {
+            "kind": "p",
+            "definition": "PRIMARY KEY (id)",
+            "validated": true
+          }
+        ],
+        "rows": 734,
+        "unique_indexes": [
+          "CREATE UNIQUE INDEX visitor_events_pkey ON public.visitor_events USING btree (id)"
+        ]
+      },
+      "wanted_posts": {
+        "columns": {
+          "id": {
+            "type": "character varying(36)",
+            "nullable": false
+          },
+          "buyer_id": {
+            "type": "character varying(36)",
+            "nullable": false
+          },
+          "title": {
+            "type": "character varying(120)",
+            "nullable": false
+          },
+          "description": {
+            "type": "text",
+            "nullable": false
+          },
+          "category": {
+            "type": "character varying(30)",
+            "nullable": true
+          },
+          "budget_cents": {
+            "type": "integer",
+            "nullable": true
+          },
+          "campus": {
+            "type": "character varying(30)",
+            "nullable": false
+          },
+          "status": {
+            "type": "character varying(20)",
+            "nullable": false
+          },
+          "created_at": {
+            "type": "timestamp without time zone",
+            "nullable": false
+          },
+          "intent_id": {
+            "type": "character varying(36)",
+            "nullable": true
+          }
+        },
+        "constraints": [
+          {
+            "kind": "f",
+            "definition": "FOREIGN KEY (buyer_id) REFERENCES users(id)",
+            "validated": true
+          },
+          {
+            "kind": "f",
+            "definition": "FOREIGN KEY (intent_id) REFERENCES buyer_intents(id)",
+            "validated": true
+          },
+          {
+            "kind": "p",
+            "definition": "PRIMARY KEY (id)",
+            "validated": true
+          }
+        ],
+        "rows": 6,
+        "unique_indexes": [
+          "CREATE UNIQUE INDEX uq_wanted_intent ON public.wanted_posts USING btree (intent_id)",
+          "CREATE UNIQUE INDEX wanted_posts_pkey ON public.wanted_posts USING btree (id)"
+        ]
+      }
+    },
+    "non_demo_prefix_counts": {
+      "users": 44,
+      "items": 21,
+      "item_drafts": 3,
+      "buyer_intents": 15,
+      "wanted_posts": 6,
+      "ai_telemetry_events": 21,
+      "uploads": 43
+    },
+    "listing_status_by_scope": [
+      {
+        "cohort": "non_demo",
+        "status": "ACTIVE",
+        "n": 13
+      },
+      {
+        "cohort": "non_demo",
+        "status": "SOLD",
+        "n": 4
+      },
+      {
+        "cohort": "non_demo",
+        "status": "WITHDRAWN",
+        "n": 4
+      }
+    ],
+    "visitor_metrics": {
+      "distinct_vid": 258,
+      "event_types": {
+        "BROWSE": 379,
+        "HIT_LOGIN_PROMPT": 332,
+        "REGISTERED": 6,
+        "SEND_CODE": 17
+      }
+    },
+    "ai_event_nodes": {
+      "intent_parse": 4,
+      "item_parse": 3,
+      "vision_draft": 14
+    },
+    "foreign_key_checks": [
+      {
+        "table": "action_logs",
+        "columns": [
+          "actor_id"
+        ],
+        "target": "users",
+        "violations": 0
+      },
+      {
+        "table": "ai_telemetry_events",
+        "columns": [
+          "actor_id"
+        ],
+        "target": "users",
+        "violations": 0
+      },
+      {
+        "table": "announcement_reads",
+        "columns": [
+          "announcement_id"
+        ],
+        "target": "announcements",
+        "violations": 0
+      },
+      {
+        "table": "announcement_reads",
+        "columns": [
+          "user_id"
+        ],
+        "target": "users",
+        "violations": 0
+      },
+      {
+        "table": "buyer_intents",
+        "columns": [
+          "completed_item_id"
+        ],
+        "target": "items",
+        "violations": 0
+      },
+      {
+        "table": "buyer_intents",
+        "columns": [
+          "buyer_id"
+        ],
+        "target": "users",
+        "violations": 0
+      },
+      {
+        "table": "chat_attachments",
+        "columns": [
+          "message_id"
+        ],
+        "target": "chat_messages",
+        "violations": 0
+      },
+      {
+        "table": "chat_attachments",
+        "columns": [
+          "path"
+        ],
+        "target": "uploads",
+        "violations": 0
+      },
+      {
+        "table": "chat_email_queue",
+        "columns": [
+          "conversation_id"
+        ],
+        "target": "conversations",
+        "violations": 0
+      },
+      {
+        "table": "chat_email_queue",
+        "columns": [
+          "recipient_id"
+        ],
+        "target": "users",
+        "violations": 0
+      },
+      {
+        "table": "chat_email_receipts",
+        "columns": [
+          "message_id"
+        ],
+        "target": "chat_messages",
+        "violations": 0
+      },
+      {
+        "table": "chat_email_receipts",
+        "columns": [
+          "recipient_id"
+        ],
+        "target": "users",
+        "violations": 0
+      },
+      {
+        "table": "chat_messages",
+        "columns": [
+          "conversation_id"
+        ],
+        "target": "conversations",
+        "violations": 0
+      },
+      {
+        "table": "chat_messages",
+        "columns": [
+          "sender_id"
+        ],
+        "target": "users",
+        "violations": 0
+      },
+      {
+        "table": "chat_reports",
+        "columns": [
+          "message_id"
+        ],
+        "target": "chat_messages",
+        "violations": 0
+      },
+      {
+        "table": "chat_reports",
+        "columns": [
+          "reporter_id"
+        ],
+        "target": "users",
+        "violations": 0
+      },
+      {
+        "table": "conversations",
+        "columns": [
+          "item_id"
+        ],
+        "target": "items",
+        "violations": 0
+      },
+      {
+        "table": "conversations",
+        "columns": [
+          "buyer_id"
+        ],
+        "target": "users",
+        "violations": 0
+      },
+      {
+        "table": "conversations",
+        "columns": [
+          "seller_id"
+        ],
+        "target": "users",
+        "violations": 0
+      },
+      {
+        "table": "favorites",
+        "columns": [
+          "item_id"
+        ],
+        "target": "items",
+        "violations": 0
+      },
+      {
+        "table": "favorites",
+        "columns": [
+          "user_id"
+        ],
+        "target": "users",
+        "violations": 0
+      },
+      {
+        "table": "feedback_attachments",
+        "columns": [
+          "feedback_id"
+        ],
+        "target": "feedbacks",
+        "violations": 0
+      },
+      {
+        "table": "feedback_attachments",
+        "columns": [
+          "path"
+        ],
+        "target": "uploads",
+        "violations": 0
+      },
+      {
+        "table": "feedback_attachments",
+        "columns": [
+          "user_id"
+        ],
+        "target": "users",
+        "violations": 0
+      },
+      {
+        "table": "feedback_notices",
+        "columns": [
+          "feedback_id"
+        ],
+        "target": "feedbacks",
+        "violations": 0
+      },
+      {
+        "table": "feedback_notices",
+        "columns": [
+          "user_id"
+        ],
+        "target": "users",
+        "violations": 0
+      },
+      {
+        "table": "feedback_replies",
+        "columns": [
+          "feedback_id"
+        ],
+        "target": "feedbacks",
+        "violations": 0
+      },
+      {
+        "table": "feedback_replies",
+        "columns": [
+          "author_id"
+        ],
+        "target": "users",
+        "violations": 0
+      },
+      {
+        "table": "feedbacks",
+        "columns": [
+          "user_id"
+        ],
+        "target": "users",
+        "violations": 0
+      },
+      {
+        "table": "item_drafts",
+        "columns": [
+          "seller_id"
+        ],
+        "target": "users",
+        "violations": 0
+      },
+      {
+        "table": "items",
+        "columns": [
+          "seller_id"
+        ],
+        "target": "users",
+        "violations": 0
+      },
+      {
+        "table": "login_sessions",
+        "columns": [
+          "user_id"
+        ],
+        "target": "users",
+        "violations": 0
+      },
+      {
+        "table": "match_notifications",
+        "columns": [
+          "intent_id"
+        ],
+        "target": "buyer_intents",
+        "violations": 0
+      },
+      {
+        "table": "match_notifications",
+        "columns": [
+          "item_id"
+        ],
+        "target": "items",
+        "violations": 0
+      },
+      {
+        "table": "match_notifications",
+        "columns": [
+          "buyer_id"
+        ],
+        "target": "users",
+        "violations": 0
+      },
+      {
+        "table": "page_dwell_logs",
+        "columns": [
+          "item_id"
+        ],
+        "target": "items",
+        "violations": 0
+      },
+      {
+        "table": "page_dwell_logs",
+        "columns": [
+          "user_id"
+        ],
+        "target": "users",
+        "violations": 0
+      },
+      {
+        "table": "recall_rounds",
+        "columns": [
+          "intent_id"
+        ],
+        "target": "buyer_intents",
+        "violations": 0
+      },
+      {
+        "table": "recall_selections",
+        "columns": [
+          "intent_id"
+        ],
+        "target": "buyer_intents",
+        "violations": 0
+      },
+      {
+        "table": "recall_selections",
+        "columns": [
+          "item_id"
+        ],
+        "target": "items",
+        "violations": 0
+      },
+      {
+        "table": "recall_selections",
+        "columns": [
+          "round_id"
+        ],
+        "target": "recall_rounds",
+        "violations": 0
+      },
+      {
+        "table": "reports",
+        "columns": [
+          "item_id"
+        ],
+        "target": "items",
+        "violations": 0
+      },
+      {
+        "table": "reports",
+        "columns": [
+          "reporter_id"
+        ],
+        "target": "users",
+        "violations": 0
+      },
+      {
+        "table": "sale_feedback",
+        "columns": [
+          "item_id"
+        ],
+        "target": "items",
+        "violations": 0
+      },
+      {
+        "table": "sale_feedback",
+        "columns": [
+          "reporter_id"
+        ],
+        "target": "users",
+        "violations": 0
+      },
+      {
+        "table": "trade_reviews",
+        "columns": [
+          "conversation_id"
+        ],
+        "target": "conversations",
+        "violations": 0
+      },
+      {
+        "table": "trade_reviews",
+        "columns": [
+          "item_id"
+        ],
+        "target": "items",
+        "violations": 0
+      },
+      {
+        "table": "trade_reviews",
+        "columns": [
+          "reviewee_id"
+        ],
+        "target": "users",
+        "violations": 0
+      },
+      {
+        "table": "trade_reviews",
+        "columns": [
+          "reviewer_id"
+        ],
+        "target": "users",
+        "violations": 0
+      },
+      {
+        "table": "uploads",
+        "columns": [
+          "user_id"
+        ],
+        "target": "users",
+        "violations": 0
+      },
+      {
+        "table": "user_blocks",
+        "columns": [
+          "blocked_id"
+        ],
+        "target": "users",
+        "violations": 0
+      },
+      {
+        "table": "user_blocks",
+        "columns": [
+          "blocker_id"
+        ],
+        "target": "users",
+        "violations": 0
+      },
+      {
+        "table": "wanted_posts",
+        "columns": [
+          "intent_id"
+        ],
+        "target": "buyer_intents",
+        "violations": 0
+      },
+      {
+        "table": "wanted_posts",
+        "columns": [
+          "buyer_id"
+        ],
+        "target": "users",
+        "violations": 0
+      }
+    ],
+    "quality": {
+      "item_price_outside_range": {
+        "checked": 21,
+        "violations": 0
+      },
+      "item_title_length": {
+        "checked": 21,
+        "violations": 0
+      },
+      "item_description_length": {
+        "checked": 21,
+        "violations": 0
+      },
+      "item_invalid_category": {
+        "checked": 21,
+        "violations": 0
+      },
+      "item_invalid_campus": {
+        "checked": 21,
+        "violations": 0
+      },
+      "item_invalid_condition": {
+        "checked": 21,
+        "violations": 0
+      },
+      "item_image_array_invalid_or_too_long": {
+        "checked": 21,
+        "violations": 0
+      },
+      "item_tags_shape_or_contents": {
+        "checked": 21,
+        "violations": 0
+      },
+      "review_rating_outside_range": {
+        "checked": 0,
+        "violations": 0
+      },
+      "dwell_duration_outside_range": {
+        "checked": 2012,
+        "violations": 0
+      },
+      "session_time_reversed": {
+        "checked": 102,
+        "violations": 0
+      },
+      "chat_without_body_or_attachment": {
+        "checked": 26,
+        "violations": 0
+      },
+      "chat_sender_not_participant": {
+        "checked": 26,
+        "violations": 0
+      },
+      "duplicate_ai_event_keys": {
+        "checked": 21,
+        "violations": 0
+      }
+    },
+    "upload_check": {
+      "images": {
+        "uploads": {
+          "registered": 43,
+          "decoded": 43,
+          "unbound": 12,
+          "unregistered_files": 0
+        },
+        "chat-uploads": {
+          "registered": 0,
+          "decoded": 0,
+          "unbound": 0,
+          "unregistered_files": 0
+        },
+        "feedback-uploads": {
+          "registered": 0,
+          "decoded": 0,
+          "unbound": 0,
+          "unregistered_files": 0
+        }
+      },
+      "errors": {},
+      "same_file_metadata_before_after": true
+    },
+    "drift": {
+      "baseline_start": "2026-10-30T00:00:00Z",
+      "recent_start": "2026-11-27T00:00:00Z",
+      "end_exclusive": "2026-12-04T00:00:00Z",
+      "min_samples": 30,
+      "threshold_pp": 10,
+      "metrics": [
+        {
+          "metric": "商品类目占比",
+          "group": "课程资料与书籍",
+          "baseline": {
+            "n": 0,
+            "d": 1
+          },
+          "recent": {
+            "n": 0,
+            "d": 2
+          },
+          "delta_pp": 0.0,
+          "status": "insufficient"
+        },
+        {
+          "metric": "商品类目占比",
+          "group": "数码与影音",
+          "baseline": {
+            "n": 0,
+            "d": 1
+          },
+          "recent": {
+            "n": 0,
+            "d": 2
+          },
+          "delta_pp": 0.0,
+          "status": "insufficient"
+        },
+        {
+          "metric": "商品类目占比",
+          "group": "校园出行与运动",
+          "baseline": {
+            "n": 0,
+            "d": 1
+          },
+          "recent": {
+            "n": 0,
+            "d": 2
+          },
+          "delta_pp": 0.0,
+          "status": "insufficient"
+        },
+        {
+          "metric": "商品类目占比",
+          "group": "宿舍生活与家电",
+          "baseline": {
+            "n": 0,
+            "d": 1
+          },
+          "recent": {
+            "n": 1,
+            "d": 2
+          },
+          "delta_pp": 50.0,
+          "status": "insufficient"
+        },
+        {
+          "metric": "商品类目占比",
+          "group": "美妆服饰与周边",
+          "baseline": {
+            "n": 1,
+            "d": 1
+          },
+          "recent": {
+            "n": 1,
+            "d": 2
+          },
+          "delta_pp": -50.0,
+          "status": "insufficient"
+        },
+        {
+          "metric": "商品类目占比",
+          "group": "人员招募",
+          "baseline": {
+            "n": 0,
+            "d": 1
+          },
+          "recent": {
+            "n": 0,
+            "d": 2
+          },
+          "delta_pp": 0.0,
+          "status": "insufficient"
+        },
+        {
+          "metric": "商品类目占比",
+          "group": "其他或历史类目",
+          "baseline": {
+            "n": 0,
+            "d": 1
+          },
+          "recent": {
+            "n": 0,
+            "d": 2
+          },
+          "delta_pp": 0.0,
+          "status": "insufficient"
+        },
+        {
+          "metric": "代蹲 · 必需项改动率",
+          "group": "A",
+          "baseline": {
+            "n": 0,
+            "d": 0
+          },
+          "recent": {
+            "n": 0,
+            "d": 2
+          },
+          "delta_pp": null,
+          "status": "insufficient"
+        },
+        {
+          "metric": "代蹲 · 必需项改动率",
+          "group": "B",
+          "baseline": {
+            "n": 0,
+            "d": 0
+          },
+          "recent": {
+            "n": 0,
+            "d": 0
+          },
+          "delta_pp": null,
+          "status": "insufficient"
+        },
+        {
+          "metric": "发生合并或移除的已核对批次占比",
+          "group": "A",
+          "baseline": {
+            "n": 0,
+            "d": 0
+          },
+          "recent": {
+            "n": 0,
+            "d": 0
+          },
+          "delta_pp": null,
+          "status": "insufficient"
+        },
+        {
+          "metric": "发生合并或移除的已核对批次占比",
+          "group": "B",
+          "baseline": {
+            "n": 0,
+            "d": 0
+          },
+          "recent": {
+            "n": 0,
+            "d": 0
+          },
+          "delta_pp": null,
+          "status": "insufficient"
+        }
+      ]
+    },
+    "details": {
+      "utc_dates": {
+        "users": {
+          "first": "2026-10-22",
+          "last": "2026-12-03"
+        },
+        "items": {
+          "first": "2026-10-07",
+          "last": "2026-11-30"
+        },
+        "visitor_events": {
+          "first": "2026-10-22",
+          "last": "2026-12-04"
+        },
+        "page_dwell_logs": {
+          "first": "2026-10-22",
+          "last": "2026-12-04"
+        },
+        "ai_telemetry_events": {
+          "first": "2026-11-30",
+          "last": "2026-12-03"
+        },
+        "chat_messages": {
+          "first": "2026-10-12",
+          "last": "2026-11-30"
+        },
+        "recall_rounds": {
+          "first": "2026-12-03",
+          "last": "2026-12-03"
+        }
+      },
+      "listing_categories": {
+        "宿舍生活与家电": 3,
+        "数码与影音": 8,
+        "美妆服饰与周边": 3,
+        "课程资料与书籍": 7
+      },
+      "vectors": {
+        "items": 0,
+        "buyer_intents": 0
+      },
+      "recall_review_states": {
+        "failed": 6,
+        "done": 1
+      },
+      "recall_shadow_states": {
+        "disabled": 7
+      },
+      "login_distinct_unexpired_users": 7,
+      "chat_retention_days_config": 180,
+      "login_missing_timestamps": {
+        "created_at": 0,
+        "refreshed_at": 0,
+        "either": 0
+      }
+    },
+    "lifecycle": {
+      "expired_login_sessions": 94,
+      "expired_email_challenges": 8
+    }
+  },
+  "schema_comparison": {
+    "6bd8d36": {
+      "only_in_document": [],
+      "only_in_live": [],
+      "missing_columns": {},
+      "extra_columns": {},
+      "nullable_diff": [
+        {
+          "table": "login_sessions",
+          "column": "created_at",
+          "live_nullable": true,
+          "document_nullable": false
+        },
+        {
+          "table": "login_sessions",
+          "column": "refreshed_at",
+          "live_nullable": true,
+          "document_nullable": false
+        }
+      ],
+      "type_diff": []
+    },
+    "f3264d2": {
+      "only_in_document": [
+        "concept_aliases",
+        "concept_jobs",
+        "concept_proposals",
+        "concepts",
+        "item_concepts"
+      ],
+      "only_in_live": [],
+      "missing_columns": {},
+      "extra_columns": {},
+      "nullable_diff": [
+        {
+          "table": "login_sessions",
+          "column": "created_at",
+          "live_nullable": true,
+          "document_nullable": false
+        },
+        {
+          "table": "login_sessions",
+          "column": "refreshed_at",
+          "live_nullable": true,
+          "document_nullable": false
+        }
+      ],
+      "type_diff": []
+    }
+  },
+  "infrastructure": {
+    "at_utc": "2026-12-04T14:10:16.306472+08:00",
+    "volumes": {
+      "yandu_app_data": {
+        "consumer": "yandu-app-1",
+        "mount": "/app/data",
+        "allocated_bytes": 11354112
+      },
+      "yandu_postgres_data": {
+        "consumer": "yandu-postgres-1",
+        "mount": "/var/lib/postgresql/data",
+        "allocated_bytes": 69009408
+      },
+      "backup_container_auxiliary_volume": {
+        "consumer": "yandu-backup-1",
+        "mount": "/var/lib/postgresql/data",
+        "allocated_bytes": 4096
+      },
+      "yandu_prometheus_data": {
+        "consumer": "yandu-prometheus",
+        "mount": "/prometheus",
+        "allocated_bytes": 125681664
+      },
+      "yandu_grafana_data": {
+        "consumer": "yandu-grafana",
+        "mount": "/var/lib/grafana",
+        "allocated_bytes": 55345152
+      },
+      "yandu_caddy_config": {
+        "consumer": "yandu-caddy-1",
+        "mount": "/config",
+        "allocated_bytes": 12288
+      },
+      "yandu_caddy_data": {
+        "consumer": "yandu-caddy-1",
+        "mount": "/data",
+        "allocated_bytes": 98304
+      }
+    },
+    "container_logs": {
+      "yandu-app-1": {
+        "current_log_bytes": 272448,
+        "driver": "json-file"
+      },
+      "yandu-postgres-1": {
+        "current_log_bytes": 456136,
+        "driver": "json-file"
+      },
+      "yandu-backup-1": {
+        "current_log_bytes": 7553,
+        "driver": "json-file"
+      },
+      "yandu-prometheus": {
+        "current_log_bytes": 970086,
+        "driver": "json-file"
+      },
+      "yandu-grafana": {
+        "current_log_bytes": 1632617,
+        "driver": "json-file"
+      },
+      "yandu-caddy-1": {
+        "current_log_bytes": 892702,
+        "driver": "json-file"
+      }
+    },
+    "app_image": "yandu:f9dcab651229",
+    "app_directories": {
+      "admin-operations": {
+        "files": 1,
+        "bytes": 3621,
+        "suffixes": {
+          ".json": 1
+        }
+      },
+      "chat-uploads": {
+        "files": 0,
+        "bytes": 0,
+        "suffixes": {}
+      },
+      "feedback-uploads": {
+        "files": 0,
+        "bytes": 0,
+        "suffixes": {}
+      },
+      "uploads": {
+        "files": 43,
+        "bytes": 11242099,
+        "suffixes": {
+          ".jpg": 43
+        }
+      }
+    },
+    "daily_backup": {
+      "count": 15,
+      "bytes": 2976055,
+      "oldest": "yandu-20261119T122109Z.dump",
+      "latest": "yandu-20261203T122112Z.dump",
+      "latest_bytes": 226388,
+      "latest_sha256": "f3490a6a30769beb146a70f3881690ed718dacc27b3aa609368cc490024f1ba1",
+      "latest_read_entire_archive": true,
+      "configured_days": "14",
+      "mode": "0o600"
+    },
+    "deployments": {
+      "manifests": 9,
+      "paired_db_app_archives": 9,
+      "release_folders": 9,
+      "release_tree_bytes": 1136230400,
+      "incoming_tree_bytes": 5115904,
+      "deployment_tree_bytes": 75689984,
+      "latest_batch": "20261129T081954Z-f9dcab651229",
+      "manifest_keys": [
+        "revision",
+        "release",
+        "image",
+        "previous_image",
+        "compose_sha256",
+        "archive_sha256",
+        "status",
+        "database_sha256",
+        "app_data_sha256"
+      ],
+      "database.dump": {
+        "bytes": 192595,
+        "sha256": "32a42f2cfb86ca56c8663c51a0d01cd7f5a8b4fcbbc4afb16b69946b576b18d4",
+        "hash_listed_in_release_manifest": true
+      },
+      "app-data.tar.gz": {
+        "bytes": 10382316,
+        "sha256": "b47dd1ec35bfe12631e508de82d1b2e7f6cc378e1d33be5993dbbbe41c19a80b",
+        "hash_listed_in_release_manifest": true
+      },
+      "archive_image_files": {
+        "other": 1,
+        "uploads": 41
+      },
+      "verification.json_keys": [
+        "restore_ok",
+        "upgrade_ok",
+        "original_records_preserved",
+        "before_counts",
+        "after_upgrade_counts",
+        "images_verified",
+        "restart_idempotent",
+        "chat_email_enabled",
+        "candidate_image_password_login_trade_wanted_image_chat_profile",
+        "new_user_email_default_and_persisted_opt_out",
+        "reviews_similar_chat_removal_restoration",
+        "strict_original_fields_preserved",
+        "old_image_read_write_on_upgraded_copy",
+        "ai_admin_six_modules",
+        "confirmed_field_event",
+        "database_sha256",
+        "app_data_sha256"
+      ],
+      "post-deploy-checks.json_keys": [
+        "production",
+        "secure_cookies",
+        "email_auth_ready",
+        "smtp_configured",
+        "revision",
+        "public_https",
+        "app_healthy",
+        "demo_mode",
+        "chat_email_ready",
+        "similar_and_reviews",
+        "origin"
+      ]
+    },
+    "prometheus": {
+      "target_health": {
+        "up": 1
+      },
+      "rule_groups": 0,
+      "alert_rules": 0,
+      "head_series": 992,
+      "configured_retention": "15d",
+      "runtime_retention": "15d"
+    },
+    "grafana": {
+      "dashboard": 0,
+      "data_source": 2,
+      "alert_rule": 0
+    }
+  },
+  "release_verification": {
+    "batch": "20261129T081954Z-f9dcab651229",
+    "revision": "f9dcab6512294d5e87e8e8a75442fccf43277873",
+    "previous_image": "yandu:bddd41ca3d23",
+    "status": "active",
+    "historical_verification": {
+      "restore_ok": true,
+      "upgrade_ok": true,
+      "images_verified": 41,
+      "original_records_preserved": true,
+      "restart_idempotent": true
+    },
+    "recorded_digests_match": {
+      "database.dump": true,
+      "app-data.tar.gz": true
+    },
+    "compare_images": {
+      "identical_path_and_bytes": 41,
+      "only_in_live": 2,
+      "only_in_archive": 0,
+      "same_path_different_bytes": 0
+    }
+  }
+}
