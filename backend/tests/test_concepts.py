@@ -174,15 +174,16 @@ def test_learned_accessory_does_not_join_product_family(client, app):
     learn(app, pad['id'], [{'name': '鼠标垫', 'definition': '鼠标下方使用的垫子', 'category': DIGITAL,
                             'aliases': ['鼠标垫'], 'evidence': '桌面鼠标垫'}])
 
-    found = titles(client.get('/api/v1/items/', params={'q': '鼠标'}))
-    assert '静音无线鼠标' in found
-    assert '加大鼠标垫' not in found
     assert not term_matches('鼠标', '大号鼠标垫')
     assert ' 鼠标 ' not in normalize('大号鼠标垫')
 
+    plain = client.get('/api/v1/items/', params={'q': '鼠标'}).json()['items']
     smart = client.post('/api/v1/items/smart-search', json={'query': '想收一个鼠标'}).json()['items']
-    assert '静音无线鼠标' in {row['title'] for row in smart}
-    assert '加大鼠标垫' not in {row['title'] for row in smart}
+    for rows in (plain, smart):
+        tiers = {row['title']: row['search_tier'] for row in rows}
+        assert tiers['静音无线鼠标'] == 'exact'
+        assert tiers['加大鼠标垫'] == 'related'
+        assert list(tiers).index('静音无线鼠标') < list(tiers).index('加大鼠标垫')
 
 
 def test_async_matching_uses_learned_aliases(client, app):
@@ -429,3 +430,73 @@ def test_failed_link_update_rolls_back_catalog_and_audit(client, app, monkeypatc
         for table in (Concept, ConceptAlias, ItemConcept, ConceptProposal):
             assert db.scalar(select(func.count()).select_from(table)) == 0
     assert not concepts.current().concepts
+
+
+def test_model_names_are_one_way_even_if_old_proposal_calls_them_aliases(app, client):
+    login(client, 'seller')
+    item = publish(client, title='AirPods Pro 2', description='带包装耳机',
+                   category=DIGITAL, price=500, tags=[]).json()
+    plan = learn(app, item['id'], [{'name': '耳机', 'definition': '用于个人收听音频',
+                                   'aliases': ['AirPods Pro 2'], 'evidence': 'AirPods Pro 2'}])
+    cid = plan.links[0]
+    assert plan.aliases == {}
+    assert plan.specific_terms == {cid: ['AirPods Pro 2']}
+    with app.state.session_factory() as db:
+        assert db.get(ConceptAlias, 'airpods pro 2').source == concepts.SPECIFIC_SOURCE
+        assert db.get(ItemConcept, (item['id'], cid)).source == 'assignment'
+        row = concept_learning._catalog_rows(db)[0]
+        assert row['aliases'] == []
+        assert row['specific_terms'] == ['airpods pro 2']
+    assert concepts.expand_term('AirPods Pro 2')[0] == []
+    assert 'airpods pro 2' in concepts.expand_term('耳机')[1]
+    assert term_matches('耳机', 'AirPodsPro2')
+    assert not term_matches('AirPods Pro 2', '普通耳机')
+    assert term_matches('AirPods Pro 2', '二手AIRPODSPRO2')
+    assert not term_matches('AirPods Pro 2', 'AirPods Pro 20')
+    assert concepts.related_families('AirPods Pro 2') == ['耳机']
+
+
+def test_declared_model_name_without_builtin_series_links_other_listings(app, client):
+    login(client, 'seller')
+    first = publish(client, title='墨池云舟 电子书阅读器', description='墨水屏设备',
+                    category=DIGITAL, price=200, tags=[]).json()
+    second = publish(client, title='墨池云舟', description='原装配件齐全',
+                     category=DIGITAL, price=210, tags=[]).json()
+    plan = learn(app, first['id'], [{'name': '电子书阅读器', 'definition': '阅读电子书的设备',
+                                    'specific_terms': ['墨池云舟'], 'evidence': '墨池云舟'}])
+    cid = plan.links[0]
+    with app.state.session_factory() as db:
+        assert db.get(ItemConcept, (second['id'], cid)).source == 'catalog'
+    assert concepts.specific_terms('求购墨池云舟') == ['墨池云舟']
+    assert concepts.related_families('墨池云舟') == ['电子书阅读器']
+    assert term_matches('电子书阅读器', '墨池云舟')
+    assert not term_matches('墨池云舟', '普通电子书阅读器')
+    # New or stale model proposals cannot silently turn a declared narrower term back into a synonym.
+    again = learn(app, first['id'], [{'concept_id': cid, 'aliases': ['墨池云舟'], 'evidence': '墨池云舟'}])
+    assert again.aliases == {}
+    assert again.specific_terms == plan.specific_terms
+
+
+def test_existing_catalog_alias_and_local_fallback_preserve_model_specificity():
+    from app.services import parse_local, term_matches as lexical_match
+    for catalog, legacy in [(Catalog.empty(), True),
+                            (Catalog.build({'audio': {'name': '耳机'}}, {'AirPods': 'audio'}), False)]:
+        concepts.configure(catalog, legacy=legacy)
+        assert lexical_match('耳机', 'AirPods Pro 2')
+        assert not lexical_match('AirPods', '耳机')
+        assert not lexical_match('AirPods Pro 2', 'AirPods Pro 3')
+        assert not lexical_match('AirPods Pro 2', '并非 AirPodsPro2', ignore_negated=True)
+        assert 'AirPods Pro 2' in parse_local('想收 AirPods Pro 2').keywords
+        assert 'AirPods Pro 2' not in parse_local('想收耳机，最好 AirPods Pro 2').keywords
+        assert 'AirPods Pro 2' not in parse_local('想收耳机，不要 AirPods Pro 2').keywords
+
+
+def test_explicit_model_term_must_be_grounded_and_has_only_one_owner(app, client):
+    item = Item(title='墨池云舟', description='阅读器', tags=[])
+    base = {'name': '阅读器', 'definition': '电子阅读设备', 'evidence': '墨池云舟'}
+    with app.state.session_factory() as db:
+        with pytest.raises(Rejected, match='ungrounded_alias'):
+            concept_learning.validate(db, item, {'assignments': [{**base, 'specific_terms': ['未知系列']}]})
+        with pytest.raises(Rejected, match='alias_conflict'):
+            concept_learning.validate(db, item, {'assignments': [
+                {**base, 'specific_terms': ['墨池云舟']}, {**base, 'name': '平板', 'aliases': ['墨池云舟']}]})

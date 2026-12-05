@@ -66,7 +66,8 @@ def _legacy_normalize(text):
     text = text.lower()
     for canonical, synonyms in LEGACY_FEATURES.items():
         for synonym in synonyms:
-            text = text.replace(synonym, canonical)
+            replacement = f' {synonym} {canonical} ' if synonym in concepts.LEGACY_SERIES else canonical
+            text = text.replace(synonym, replacement)
     return text
 
 
@@ -98,6 +99,46 @@ def _local_keywords(text):
     return list(dict.fromkeys([*keywords, *attributes]))
 
 
+# Concrete nouns that identify an accessory when placed immediately after a device.
+ACCESSORY_NOUN = (
+    '充电器', '充电线', '电源适配器', '电源线', '数据线', '转接头', '转接线',
+    '支架', '底座', '保护壳', '保护套', '保护膜', '收纳盒', '收纳包', '包装盒',
+    '替换件', '配件', '接收器', '前灯', '后灯', '垫',
+)
+_ACCESSORY_NOUN = re.compile(r'\s*(?:的|专用)?\s*(' + '|'.join(ACCESSORY_NOUN) + ')')
+_LEGACY_PRODUCT = re.compile('|'.join(map(re.escape, sorted(
+    {alias for aliases in LEGACY_FEATURES.values() for alias in aliases}, key=len, reverse=True,
+))), re.I)
+
+
+def _local_product_keywords(text):
+    # Extract the entire phrase before normalizing its device family. The
+    # remainder, e.g. another requested item, still uses the usual parser.
+    if not _ACCESSORY_NOUN.search(text):
+        return _local_keywords(text)
+    patterns = [concepts.current().pattern]
+    if concepts.legacy_enabled():
+        patterns.append(_LEGACY_PRODUCT)
+    for term in concepts.specific_terms(text):
+        patterns.append(re.compile(re.escape(term), re.I))
+    spans = []
+    for pattern in patterns:
+        if pattern is None:
+            continue
+        for device in pattern.finditer(text):
+            noun = _ACCESSORY_NOUN.match(text, device.end())
+            if noun:
+                spans.append((device.start(), noun.end(), device[0] + noun[1]))
+    terms, rest, pos = [], [], 0
+    for start, end, term in sorted(spans, key=lambda x: (x[0], -x[1])):
+        if start < pos or len(term) > 30:
+            continue
+        terms.append(term)
+        rest.append(text[pos:start])
+        pos = end
+    return list(dict.fromkeys([*terms, *_local_keywords(' '.join([*rest, text[pos:]]))]))[:12]
+
+
 def normalize(text: str) -> str:
     text = concepts.canonicalize(text)
     if concepts.legacy_enabled():
@@ -123,6 +164,8 @@ def tokens_contain(haystack: str, needle: str) -> bool:
 
 
 def normalized_contains(term: str, text: str) -> bool:
+    if term.strip() in concepts.specific_terms(term):
+        return concepts.specific_matches(term, text)
     return tokens_contain(normalize(text), normalize(term))
 
 
@@ -148,6 +191,9 @@ def term_matches(
     negation_prefix: str = NEGATION_PREFIX,
 ) -> bool:
     """Whether a parsed term appears in item text after synonym normalization."""
+    if term.strip() in concepts.specific_terms(term):
+        return concepts.specific_matches(term, item_text(text),
+                                         negation_prefix=negation_prefix if ignore_negated else None)
     needle = normalize(term).strip()
     if not needle:
         return False
@@ -172,6 +218,26 @@ def keyword_coverage(
     return matched, len(matched) / len(words)
 
 
+def _keep_specific(parsed, query):
+    """Preserve model strings in unambiguous positive clauses after intent parsing."""
+    optional = [*parsed.preferences, *parsed.excluded_keywords]
+    terms = []
+    for clause in re.split(r'[，,。；;！!?？]', query):
+        positive = re.split(r'不要|排除|不接受|不考虑|不是|并非|最好|优先|尽量|希望|偏好', clause, 1)[0]
+        if re.search(r'优先|更好|也行|也可以|都行|可选|除外|不要了', clause):
+            continue
+        for term in concepts.specific_terms(positive):
+            if any(concepts.specific_matches(term, value) for value in parsed.keywords):
+                continue
+            if len(term) <= 30 and not any(concepts.specific_matches(term, value)
+                                           or concepts.specific_matches(value, term) for value in optional):
+                terms.append(term)
+    if not terms:
+        return parsed
+    keywords = list(dict.fromkeys([*terms, *parsed.keywords]))[:12]
+    return parsed.model_copy(update={'keywords': keywords})
+
+
 def parse_local(query: str) -> ParsedIntent:
     excluded, preferences = [], []
     positive = query
@@ -183,7 +249,7 @@ def parse_local(query: str) -> ParsedIntent:
             if phrase:
                 target.append(phrase[:30])
         positive = re.sub(pattern, ' ', positive)
-    keywords = _local_keywords(positive)
+    keywords = _local_product_keywords(positive)
     category = category_for(positive)
     campus = next((c for c in CAMPUSES[:-1] if c[:2] in query), '不限校区')
     patterns = [r'(?:不超过|最多|预算|低于|以内|上限|不高于|不到)\s*[¥￥]?\s*(\d+(?:\.\d{1,2})?)',
@@ -198,13 +264,20 @@ def parse_local(query: str) -> ParsedIntent:
     if '九五新' in query:
         condition = '95新'
     if not keywords:
-        cleaned = re.sub(r'想要|想买|想收|帮我找|帮我|找一个|找一件|求购|蹲一个|蹲|附近|以内|以下|不超过|预算|元|块|\d+(\.\d+)?|[，。、！!？?\s]', '', positive)
+        # Remove complete budget expressions so model digits survive in the product name.
+        cleaned = positive
+        for pattern in [patterns[1], patterns[0], patterns[2], r'\d+(?:\.\d+)?\s*(?:元|块|人民币)']:
+            cleaned = re.sub(pattern, ' ', cleaned)
+        cleaned = re.sub(r'想要|想买|想收|帮我找|帮我|找一个|找一件|求购|蹲一个|蹲|附近|以内|以下|不超过|预算|[，。、！!？?]', ' ', cleaned)
+        cleaned = ' '.join(cleaned.split())
         for c in CAMPUSES:
             cleaned = cleaned.replace(c, '').replace(c[:2], '')
+        cleaned = cleaned.strip()
         keywords = [cleaned[:30]] if len(cleaned) >= 2 else []
-    return ParsedIntent(category=category, max_price=budget, campus=campus, keywords=keywords,
+    parsed = ParsedIntent(category=category, max_price=budget, campus=campus, keywords=keywords,
                         excluded_keywords=excluded, preferences=preferences,
                         condition_grade=condition, clarification='可以补充具体物品名称或型号，并确认下方筛选条件。' if category is None else None)
+    return _keep_specific(parsed, query)
 
 
 def normalize_condition(text: str | None) -> str | None:
@@ -249,7 +322,7 @@ def flatten_intent(structured: StructuredIntent, query: str) -> tuple[ParsedInte
         keywords=required[:12], excluded_keywords=excluded[:12], preferences=preferred[:12],
         condition_grade=normalize_condition(structured.condition_grade),
         clarification=structured.clarification)
-    return parsed, quotes
+    return _keep_specific(parsed, query), quotes
 
 
 def parse_intent_with_quotes(
@@ -320,7 +393,7 @@ def parse_item_local(raw: str) -> ParsedItem:
                       campus=campus, condition_grade=condition, tags=tags[:8])
 
 
-def parse_item(raw: str, settings: Settings, observer=None, *, variant='A') -> ParsedItem:
+def parse_item(raw: str, settings: Settings, observer=None, *, variant='A', allow_local_fallback=True) -> ParsedItem:
     if settings.ai_mode == 'local':
         local = parse_item_local(raw)
         return explicit_local_fields(raw, local) if variant == 'B' else local
@@ -340,6 +413,8 @@ def parse_item(raw: str, settings: Settings, observer=None, *, variant='A') -> P
                 system, {'description': raw}, settings,
                 **({'observer': observer} if observer is not None else {})))
     except (ModelUnavailable, ValueError, TypeError):
+        if not allow_local_fallback:
+            raise
         MODEL_FALLBACKS.labels(node='item_parse').inc()
         local = parse_item_local(raw)
         return explicit_local_fields(raw, local) if variant == 'B' else local
@@ -364,7 +439,8 @@ def understand_intent(
     """Unified Query Understanding (QU) entry point for buyer intents, search, and wanted posts."""
     intent_parser = parser or parse_intent
     try:
-        return intent_parser(query, settings)
+        parsed = intent_parser(query, settings)
+        return _keep_specific(parsed, query) if parser else parsed
     except HTTPException:
         if not fallback:
             raise

@@ -1,27 +1,17 @@
 """Bounded buyer workflow: read supplied candidates, never execute model instructions."""
 import json
-import time
 from typing import Literal
 
 import httpx
 from pydantic import Field
 
 from .config import Settings
-from .negation import without_negated_term
+from .exclusions import exclusion_evidence, required_conflict
 from .observability import collect_provider_usage, model_operation
+from .provider_accounting import observe_response, provider_request
 from .schemas import StrictModel
 
-REVIEW_PROMPT_VERSION = 'review-1'
-
-
-def notify(observer, data):
-    """Observability hook; must never change request behavior."""
-    if observer is None:
-        return
-    try:
-        observer(data)
-    except Exception:
-        pass
+REVIEW_PROMPT_VERSION = 'review-2'
 
 
 class ModelUnavailable(Exception):
@@ -67,15 +57,51 @@ class Assessment(StrictModel):
             raise ValueError('A definitive judgment requires evidence')
         if result.verdict == 'NO_MATCH' and not any(e.criterion in {*keywords, *excluded} for e in result.evidence):
             raise ValueError('A preference cannot reject a candidate')
-        if result.verdict == 'MATCH':
-            # Absence of an excluded term is normal; only required items need positive evidence.
-            if any(term and term in without_negated_term(field, term) for term in excluded for field in source):
-                raise ValueError('Excluded term present in a MATCH')
-            missing = set(keywords) - {e.criterion for e in result.evidence}
-            if missing:
+        # Correct just this candidate when an explicit conflict is visible,
+        # so siblings with good evidence can still be delivered.
+        exclusions = {term: exclusion_evidence(term, source) for term in excluded}
+        unknown = []
+        for term, (status, quote) in exclusions.items():
+            if status == 'present':
+                result.verdict = 'NO_MATCH'
+                result.evidence = [Evidence(criterion=term, quote=quote)]
+                result.questions = []
+                return result
+            if status == 'unknown':
+                unknown.append(term)
+
+        for term in keywords:
+            quote = required_conflict(term, source)
+            if quote:
+                result.verdict = 'NO_MATCH'
+                result.evidence = [Evidence(criterion=term, quote=quote)]
+                result.questions = []
+                return result
+
+        citations = {e.criterion for e in result.evidence}
+        missing = set(keywords) - citations
+        # Keep a rejection supported by independent evidence of a wrong
+        # required item. An unproven exclusion alone cannot drop the item.
+        if result.verdict == 'NO_MATCH' and exclusions:
+            required_cited = citations.intersection(keywords)
+            required_present = keywords and all(
+                exclusion_evidence(k, source)[0] == 'present' for k in keywords
+            )
+            if not required_cited or (unknown and required_present):
                 result.verdict = 'UNCERTAIN'
-                result.questions = list(dict.fromkeys([*result.questions, *(f'请确认商品是否满足“{k}”这一条件？'
-                                                                              for k in sorted(missing))]))[:6]
+                if not unknown and not result.questions:
+                    result.questions = ['请确认商品是否符合所需条件？']
+
+        if result.verdict in {'MATCH', 'UNCERTAIN'}:
+            if (missing and result.verdict == 'MATCH') or unknown:
+                result.verdict = 'UNCERTAIN'
+                questions = [f'请确认商品是否满足“{k}”这一条件？' for k in sorted(missing)]
+                questions.extend(f'请确认商品是否具有“{term}”这一不接受的特征？' for term in unknown)
+                result.questions = list(dict.fromkeys([*questions, *result.questions]))[:6]
+            if result.verdict == 'MATCH':
+                for term, (_, quote) in exclusions.items():
+                    if term not in citations and len(result.evidence) < 12:
+                        result.evidence.append(Evidence(criterion=term, quote=quote))
         if result.verdict == 'UNCERTAIN' and not result.questions:
             raise ValueError('An uncertain judgment requires a question')
         if any(not q.strip() or len(q) > 160 for q in result.questions):
@@ -84,31 +110,27 @@ class Assessment(StrictModel):
 
 
 def chat_json(system: str, payload, settings: Settings, max_tokens=2500, observer=None):
-    started = time.monotonic()
     try:
         options = {'thinking': {'type': settings.model_thinking}} if settings.model_thinking else {}
         with httpx.Client(timeout=settings.model_timeout) as client:
-            response = client.post(settings.deepseek_url.rstrip('/') + '/chat/completions',
-                headers={'Authorization': f'Bearer {settings.deepseek_key}'},
-                json={'model': settings.deepseek_model, 'temperature': 0.1, 'max_tokens': max_tokens,
-                      'response_format': {'type': 'json_object'}, **options,
-                      'messages': [{'role': 'system', 'content': system},
-                                   {'role': 'user', 'content': json.dumps(payload, ensure_ascii=False)}]})
-            response.raise_for_status()
-            body = response.json()
-            collect_provider_usage(body)
-            notify(observer, {'node': 'chat', 'model': settings.deepseek_model,
-                              'elapsed_ms': (time.monotonic() - started) * 1000,
-                              'usage': body.get('usage') if isinstance(body, dict) else None})
-            if body['choices'][0].get('finish_reason') == 'length':
-                raise ValueError('Truncated JSON')
-            result = json.loads(body['choices'][0]['message']['content'])
-            if not isinstance(result, dict):
-                raise ValueError('Expected JSON object')
-            return result
+            with provider_request(observer, 'chat', settings.deepseek_model, url=settings.deepseek_url) as event:
+                response = client.post(settings.deepseek_url.rstrip('/') + '/chat/completions',
+                    headers={'Authorization': f'Bearer {settings.deepseek_key}'},
+                    json={'model': settings.deepseek_model, 'temperature': 0.1, 'max_tokens': max_tokens,
+                          'response_format': {'type': 'json_object'}, **options,
+                          'messages': [{'role': 'system', 'content': system},
+                                       {'role': 'user', 'content': json.dumps(payload, ensure_ascii=False)}]})
+                observe_response(response, event)
+                response.raise_for_status()
+                body = response.json()
+                collect_provider_usage(body)
+                if body['choices'][0].get('finish_reason') == 'length':
+                    raise ValueError('Truncated JSON')
+                result = json.loads(body['choices'][0]['message']['content'])
+                if not isinstance(result, dict):
+                    raise ValueError('Expected JSON object')
+                return result
     except (httpx.HTTPError, ValueError, KeyError, IndexError, TypeError, AttributeError) as error:
-        notify(observer, {'node': 'chat', 'model': settings.deepseek_model, 'error': 'model_unavailable',
-                          'elapsed_ms': (time.monotonic() - started) * 1000})
         raise ModelUnavailable('model_unavailable', code=_provider_error_code(error)) from None
 
 
@@ -122,7 +144,11 @@ def review_candidates(intent: dict, items: list[dict], settings: Settings, *,
         'keywords 是必须满足的物品与特征；excluded_keywords 是不能具有的特征；'
         'preferences 是可选偏好，不满足偏好不能单独判为 NO_MATCH。价格、校区、成色已由程序过滤。'
         '按商品文本判断 MATCH（硬条件满足），NO_MATCH（明确不满足），UNCERTAIN（信息不足）。'
-        '不要把“未提及”当成“没有”，不要从品牌或型号推断未写明的性能。'
+        '排除项必须逐项核实。仅在商品明确具备排除特征时据此判 NO_MATCH。'
+        '没有写明是否具备该特征时判 UNCERTAIN，保留候选，并针对该排除项提问。'
+        '明确否定该特征或有互斥形态的证据时，该排除项通过。'
+        '例如不要入耳式，头戴式可通过，仅写耳机要追问，写明入耳式则排除。'
+        '其余硬条件如有明确冲突，仍判 NO_MATCH。不要从品牌或型号推断未写明的性能。'
         '具体物品类别必须一致：网球拍不等于羽毛球拍；商品明确属于另一类别时判为 NO_MATCH，不能因同属球拍而判符合。'
         '尤其要理解“非游戏”“不静音”“无接收器”等否定。'
         'evidence 每项 criterion 必须是 intent 三个数组中的一个原词，或“商品”；'

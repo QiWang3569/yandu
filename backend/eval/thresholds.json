@@ -22,6 +22,10 @@
     "p95_latency_ms": {"max": 20000, "hard": true}
   },
   "2.3": {
+    "display_missed_count": {"max": 0, "hard": true},
+    "display_forbidden_count": {"max": 0, "hard": true},
+    "display_weak_as_exact_count": {"max": 0, "hard": false},
+    "buyer_missed_count": {"max": 0, "hard": false},
     "recall_at_10": {"min": 0.80, "hard": true},
     "p95_latency_ms": {"max": 5000, "hard": false}
   },

@@ -314,6 +314,15 @@ export function Card({
           {item.title}
         </button>
         <div className="card-tags">
+          {item.search_tier && (
+            <span>
+              {item.search_tier === "exact"
+                ? "检索词匹配"
+                : item.search_tier === "possible"
+                  ? "条件待确认"
+                  : "相关备选"}
+            </span>
+          )}
           {item.tags.map((t) => (
             <span key={t}>{t}</span>
           ))}

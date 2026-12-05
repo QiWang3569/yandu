@@ -23,6 +23,8 @@ POOL_FILE = 'items_pool_2_3.jsonl'
 IMAGES_DIR = DATASET_DIR / 'images'
 SPLITS = ('dev', 'sealed_test')
 V3 = '2026-11-23-v3'
+V4 = '2026-12-05-v4'
+ARCHIVES = {V3: 'v3', V4: 'v4'}
 PURPOSE = 'regression_only'
 
 
@@ -37,14 +39,14 @@ def file_sha256(path, version=None):
 
 
 def manifest_path(version=None):
-    if version == V3:
-        return DATASET_DIR / 'v3' / 'manifest.json'
+    if version in ARCHIVES:
+        return DATASET_DIR / ARCHIVES[version] / 'manifest.json'
     return MANIFEST_PATH
 
 
 def data_path(name, version=None):
-    if version == V3 and name.endswith('.jsonl'):
-        return DATASET_DIR / 'v3' / name
+    if version in ARCHIVES and name.endswith('.jsonl'):
+        return DATASET_DIR / ARCHIVES[version] / name
     return DATASET_DIR / name
 
 
@@ -114,8 +116,30 @@ def load_rows(node, split='all', version=None):
     return [row for row in rows if row.get('split') == split]
 
 
-def load_pool():
-    return read_rows(DATASET_DIR / POOL_FILE)
+def validate_pool(rows):
+    from .pool_schema import PoolItem
+
+    errors = []
+    seen = set()
+    if not rows:
+        errors.append(f'{POOL_FILE} has no items')
+    for row in rows:
+        try:
+            item = PoolItem.from_row(row)
+            if item.id in seen:
+                raise ValueError(f'duplicate id {item.id}')
+            seen.add(item.id)
+        except ValueError as exc:
+            errors.append(f"{POOL_FILE}:{row.get('_line', '?')} ({row.get('id', '?')}): {exc}")
+    return errors
+
+
+def load_pool(version=None):
+    rows = read_rows(data_path(POOL_FILE, version))
+    errors = validate_pool(rows)
+    if errors:
+        raise ValueError('\n'.join(errors))
+    return rows
 
 
 def normalized_text(value):
@@ -183,6 +207,9 @@ def validate_rows(node, rows):
         if row.get('id') in seen:
             errors.append(f'{node}:{row.get("id")} duplicate id')
         seen.add(row.get('id'))
+        if node == '2.1':
+            from .text_rubric import validate_intent_reference
+            errors.extend(validate_intent_reference(row))
         if node == '1.4':
             from .concept_rubric import validate_reference
             errors.extend(validate_reference(row))
@@ -195,7 +222,7 @@ def validate_rows(node, rows):
 
 
 def dataset_errors(rows_by_file):
-    from . import concept_rubric, vision_rubric
+    from . import concept_rubric, recall_rubric, text_rubric, vision_rubric
 
     errors = []
     samples = []
@@ -208,7 +235,8 @@ def dataset_errors(rows_by_file):
     if errors:
         return errors
     errors.extend(partition_errors(samples))
-    rubrics = {'1.4': concept_rubric.VERSION, '2.1': 'intent-2', '2.3': 'recall-2'}
+    rubrics = {'1.1': text_rubric.ITEM_VERSION, '1.4': concept_rubric.VERSION,
+               '2.1': text_rubric.INTENT_VERSION, '2.3': recall_rubric.VERSION, '2.4': 'review-2'}
     for node, version in rubrics.items():
         for row in rows_by_file[NODE_FILES[node]]:
             if row.get('rubric') != version:
@@ -222,25 +250,24 @@ def dataset_errors(rows_by_file):
             if not isinstance(row.get('rationale'), str) or not row['rationale'].strip():
                 errors.append(f"{row['id']} missing rationale")
     pool = rows_by_file[POOL_FILE]
-    ids = {item.get('id') for item in pool}
-    if not ids or len(ids) != len(pool) or any(not isinstance(key, str) or not key.strip() for key in ids):
-        errors.append(f'{POOL_FILE} has missing or duplicate ids')
-    for row in rows_by_file[NODE_FILES['2.3']]:
-        relevant = row['gold'].get('relevant')
-        if (not isinstance(relevant, list) or any(not isinstance(key, str) or key not in ids for key in relevant)
-                or len(set(relevant)) != len(relevant)):
-            errors.append(f"{row['id']} invalid relevant ids")
+    pool_errors = validate_pool(pool)
+    if pool_errors:
+        errors.extend(pool_errors)
+    else:
+        ids = {item['id'] for item in pool}
+        for row in rows_by_file[NODE_FILES['2.3']]:
+            errors.extend(recall_rubric.validate_reference(row, ids))
     for row in rows_by_file[NODE_FILES['2.4']]:
         gold = row['gold']
         if (gold.get('verdict') not in ('MATCH', 'UNCERTAIN', 'NO_MATCH')
                 or not isinstance(gold.get('preference_missing'), bool)
-                or (gold.get('preference_missing') and gold['verdict'] != 'MATCH')):
+                or (gold.get('preference_missing') and gold['verdict'] == 'NO_MATCH')):
             errors.append(f"{row['id']} inconsistent review gold")
     return errors
 
 
 def build_manifest(version, frozen_at, annotator):
-    if version == V3:
+    if version in ARCHIVES:
         raise ValueError(f'{version} is archived')
     files = {}
     rows_by_file = {}
@@ -267,7 +294,7 @@ def build_manifest(version, frozen_at, annotator):
         'git_sha_at_freeze': git_sha(),
         'frozen_by': annotator,
         'purpose': PURPOSE,
-        'source_version': V3,
+        'source_version': V4,
         'hash_format': 'sha256; LF for JSONL, raw bytes for images',
         'splits': dict(Counter(row.get('split') for row in samples)),
         'files': files,
@@ -283,8 +310,8 @@ def verify_manifest(version=None, report_hashes=None):
     if version is not None and version != manifest.get('version'):
         return False, {'unknown_version': version}
     names = set(NODE_FILES.values()) | {POOL_FILE}
-    if version == V3:
-        # v3 shares its original JPEGs with the active version. Ignore later additions.
+    if version in ARCHIVES:
+        # Both archived datasets share the same 15 JPEGs. Ignore later additions.
         names.update(f'images/1.2-{n:03}.jpg' for n in range(1, 16))
     else:
         names.update(f'images/{image.name}' for image in IMAGES_DIR.glob('*.jpg'))
@@ -304,7 +331,7 @@ def verify_manifest(version=None, report_hashes=None):
             details['mismatches'].append({'file': name, 'expected': expected['sha256'], 'actual': actual})
     if details['mismatches'] or details['missing']:
         return False, details
-    if version != V3:
+    if version not in ARCHIVES:
         rows_by_file = {name: read_rows(DATASET_DIR / name) for name in (*NODE_FILES.values(), POOL_FILE)}
         problems = dataset_errors(rows_by_file)
         if manifest.get('purpose') != PURPOSE:

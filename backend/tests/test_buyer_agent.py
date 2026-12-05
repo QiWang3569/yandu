@@ -130,9 +130,12 @@ def test_preferences_do_not_filter_and_exclusions_are_not_positive_requirements(
     gaming = publish(client, title='游戏鼠标', description='电竞游戏鼠标，功能正常，附接收器。').json()
     office = publish(client, title='非游戏鼠标', description='这是一只非游戏鼠标，适合办公，功能正常。').json()
     login(client)
-    ids = {n['item']['id'] for n in client.get('/api/v1/notifications/').json() if n['intent_id'] == excluded_task}
-    assert gaming['id'] not in ids
-    assert office['id'] in ids
+    notices = {n['item']['id']: n for n in client.get('/api/v1/notifications/').json()
+               if n['intent_id'] == excluded_task}
+    assert gaming['id'] not in notices
+    assert notices[office['id']]['verdict'] == 'MATCH'
+    assert notices[plain['id']]['verdict'] == 'UNCERTAIN'
+    assert any('游戏鼠标' in q for q in notices[plain['id']]['questions'])
 
 
 def test_explicit_negative_required_feature_never_creates_local_match(client):
@@ -223,13 +226,13 @@ def test_missing_hard_evidence_becomes_uncertain(tmp_path, monkeypatch):
     assert result.verdict == 'UNCERTAIN' and '静音' in result.questions[0]
 
 
-def test_absent_exclusion_does_not_block_match(tmp_path, monkeypatch):
+def test_unmentioned_exclusion_keeps_candidate_for_confirmation(tmp_path, monkeypatch):
     item = {'id': 'one', 'title': '无线鼠标', 'description': '无线鼠标，功能正常。', 'tags': ['鼠标']}
     fake_provider(monkeypatch, lambda request: json_reply({'assessments': [{'item_id': 'one', 'verdict': 'MATCH',
         'evidence': [{'criterion': '鼠标', 'quote': '无线鼠标'}], 'questions': []}]}))
     result = review_candidates({'keywords': ['鼠标'], 'excluded_keywords': ['游戏鼠标'], 'preferences': []},
                                [item], remote_settings(tmp_path))[0]
-    assert result.verdict == 'MATCH'
+    assert result.verdict == 'UNCERTAIN' and any('游戏鼠标' in q for q in result.questions)
 
 
 def test_empty_candidates_skip_provider(tmp_path):
@@ -257,9 +260,10 @@ def test_exclusion_present_in_text_cannot_be_match(tmp_path, monkeypatch):
     item = {'id': 'one', 'title': '静音游戏鼠标', 'description': '静音游戏鼠标，RGB 灯效。', 'tags': ['鼠标']}
     fake_provider(monkeypatch, lambda request: json_reply({'assessments': [{'item_id': 'one', 'verdict': 'MATCH',
         'evidence': [{'criterion': '鼠标', 'quote': '静音游戏鼠标'}], 'questions': []}]}))
-    with pytest.raises(ModelUnavailable):
-        review_candidates({'keywords': ['鼠标'], 'excluded_keywords': ['游戏鼠标'], 'preferences': []},
-                          [item], remote_settings(tmp_path))
+    result = review_candidates({'keywords': ['鼠标'], 'excluded_keywords': ['游戏鼠标'], 'preferences': []},
+                               [item], remote_settings(tmp_path))[0]
+    assert result.verdict == 'NO_MATCH'
+    assert result.evidence[0].criterion == '游戏鼠标'
 
 
 @pytest.mark.parametrize('description', ['不是游戏鼠标', '办公款，非 游戏鼠标'])
@@ -273,11 +277,10 @@ def test_explicitly_negated_exclusion_keeps_review_batch_valid(tmp_path, monkeyp
     data['assessments'][0]['evidence'] = [{'criterion': '鼠标', 'quote': '办公鼠标'}]
     fake_provider(monkeypatch, lambda request: json_reply(data))
     settings = remote_settings(tmp_path)
-    assert [v.verdict for v in review_candidates(spec, items, settings)] == ['MATCH', 'MATCH']
+    assert [v.verdict for v in review_candidates(spec, items, settings)] == ['MATCH', 'UNCERTAIN']
     # A positive mention in another field still contradicts the exclusion.
     items[0]['tags'].append('游戏鼠标')
-    with pytest.raises(ModelUnavailable):
-        review_candidates(spec, items, settings)
+    assert [v.verdict for v in review_candidates(spec, items, settings)] == ['NO_MATCH', 'UNCERTAIN']
 
 
 @pytest.mark.parametrize('kind,code', [
@@ -493,6 +496,7 @@ def test_observability_callback_is_optional_and_reports_usage(tmp_path, monkeypa
     assert events[0]['elapsed_ms'] >= 0
 
     failed = []
+    monkeypatch.undo()  # Replace the first transport instead of wrapping it.
     fake_provider(monkeypatch, lambda request: httpx.Response(500, content=b'test-credential'))
     with pytest.raises(ModelUnavailable):
         buyer_agent.chat_json('system', {'query': 'x'}, settings, observer=failed.append)

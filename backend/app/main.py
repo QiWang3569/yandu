@@ -45,7 +45,7 @@ from .email_auth import code_digest, new_code, normalize_pku_email, send_verific
 from .matching import MatchingRunner, intent_data
 from .item_lifecycle import (OPEN_DEAL_STATES, PUBLIC_ITEM_STATES, can_manage, change_conversation,
                              item_capabilities, sync_conversations, validate_seller_status)
-from .search import execute_smart_search, keyword_filters
+from .search import execute_smart_search, keyword_filters, search_listing_page, search_tier
 from .recall_telemetry import record_selection
 from .retention import prune_chat
 from .needs import apply_wanted, backfill_wanted, sync_wanted, wanted_query
@@ -985,8 +985,6 @@ def create_app(settings: Settings | None = None):
             query = query.where(Item.price_cents <= round(max_price * 100))
         if condition_grade:
             query = query.where(Item.condition_grade == condition_grade)
-        query = query.where(*keyword_filters(q, Item.title, Item.description, item_model=Item))
-        total = db.scalar(select(func.count()).select_from(query.subquery()))
         status_rank = case(
             (Item.status == 'ACTIVE', 0),
             (Item.status == 'RESERVED', 1),
@@ -1003,6 +1001,14 @@ def create_app(settings: Settings | None = None):
             query = query.order_by(status_rank, Item.category.in_(categories).desc(), (Item.campus == user.campus).desc(), Item.created_at.desc())
         else:
             query = query.order_by(status_rank, Item.created_at.desc())
+        if q.strip():
+            page_items, total = search_listing_page(db, query.order_by(Item.id), q, sort=sort, page=page, size=size)
+            return {
+                'items': [dict(item_out(item, db, user), search_tier=search_tier(score))
+                          for item, score in page_items],
+                'total': total, 'page': page, 'size': size,
+            }
+        total = db.scalar(select(func.count()).select_from(query.order_by(None).subquery()))
         return {'items': [item_out(i, db, user) for i in db.scalars(query.offset((page-1)*size).limit(size))], 'total': total, 'page': page, 'size': size}
 
     @app.post('/api/v1/items/smart-search')
@@ -1018,7 +1024,8 @@ def create_app(settings: Settings | None = None):
         )
         return {
             'parsed': parsed_out,
-            'items': [item_out(item, db, user) for item, _ in page_items],
+            'items': [dict(item_out(item, db, user), search_tier=search_tier(score))
+                      for item, score in page_items],
             'total': total,
             'page': data.page,
             'size': data.size,

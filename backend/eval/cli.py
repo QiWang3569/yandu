@@ -14,6 +14,8 @@ from app import buyer_agent, concept_learning, services
 from app.config import Settings
 from app.vision import SYSTEM_PROMPT, VisionDraft, VisionService
 
+from . import costs
+from . import recall_adapter
 from . import adapters, datasets, report, runner
 
 HERE = Path(__file__).resolve().parent
@@ -35,7 +37,7 @@ def load_thresholds(path):
 
 
 def resolve_candidate(candidate):
-    return {
+    resolved = {
         'id': candidate['id'],
         # An env var (when set) overrides the ID committed in the config.
         'model': os.getenv(candidate.get('model_env', ''), '') or candidate.get('model', ''),
@@ -43,6 +45,8 @@ def resolve_candidate(candidate):
         'key': os.getenv(candidate.get('key_env', ''), ''),
         'label': candidate.get('label', candidate['id']),
     }
+    resolved['pricing'] = costs.configured(candidate, resolved['model'], resolved['url'])
+    return resolved
 
 
 def available(candidate):
@@ -64,7 +68,7 @@ def selected_nodes(value):
     unknown = [node for node in nodes if node not in NODES]
     if unknown:
         raise SystemExit(f'unknown nodes: {unknown}')
-    return nodes
+    return list(dict.fromkeys(nodes))
 
 
 def cmd_freeze(args):
@@ -105,6 +109,20 @@ def cmd_check_models(args):
     return 0
 
 
+def selected_slots(nodes, config, ids):
+    return {kind: [resolve_candidate(raw) for raw in config.get(kind, [])
+                   if not ids or raw['id'] in ids]
+            for kind in ('text', 'vision') if kind in {KIND[n] for n in nodes}}
+
+
+def _over_budget(args, plan):
+    if args.max_calls is not None and plan['max_model_calls'] > args.max_calls:
+        print(f"Request upper bound {plan['max_model_calls']} exceeds --max-calls {args.max_calls}. "
+              'No provider calls made.', file=sys.stderr)
+        return True
+    return False
+
+
 def cmd_dry_run(args):
     nodes = selected_nodes(args.node)
     counts = {}
@@ -116,18 +134,31 @@ def cmd_dry_run(args):
             return 2
         counts[node] = len(rows)
     ok, details = datasets.verify_manifest()
-    calls = sum(count for node, count in counts.items() if KIND[node] != 'program')
-    print(json.dumps({'split': args.split, 'rows': counts, 'estimated_model_calls': calls,
+    tokens = args.expected_input_tokens, args.expected_output_tokens
+    if (tokens[0] is None) != (tokens[1] is None):
+        print('Provide both --expected-input-tokens and --expected-output-tokens.', file=sys.stderr)
+        return 2
+    slots = selected_slots(nodes, load_models(args.config), args.candidate)
+    plan = costs.request_plan(counts, slots, KIND, args.attempts,
+                              expected_tokens=tokens if tokens[0] is not None else None)
+    ready = {k: [c for c in group if available(c)] for k, group in slots.items()}
+    ready_plan = costs.request_plan(counts, ready, KIND, args.attempts)
+    print(json.dumps({'split': args.split, 'rows': counts, **plan,
+                      'available_model_calls': ready_plan['estimated_model_calls'],
+                      'available_max_model_calls': ready_plan['max_model_calls'],
                       'dataset_manifest_ok': ok, 'dataset_manifest': details}, ensure_ascii=False, indent=2))
-    return 0 if ok else 2
+    return 0 if ok and not _over_budget(args, plan) else 2
 
 
 def cmd_real(args):
-    if not args.real and not args.fixture:
-        print('refusing to run: pass --real for provider calls or --fixture for harness plumbing', file=sys.stderr)
+    if not args.real and not args.fixture and not args.offline:
+        print('refusing to run: pass --real for provider calls, --offline for 2.3, or --fixture for harness plumbing', file=sys.stderr)
         return 2
     nodes = selected_nodes(args.node)
-    config = load_models(args.config)
+    if args.offline and (nodes != ['2.3'] or args.fixture or args.real):
+        print('--offline only supports --node 2.3 without --real or --fixture', file=sys.stderr)
+        return 2
+    config = {} if args.offline else load_models(args.config)
     thresholds = load_thresholds(args.thresholds)
     ok, details = datasets.verify_manifest()
     if not ok:
@@ -146,24 +177,31 @@ def cmd_real(args):
         '1.1': services.ITEM_PROMPT_VERSION,
         '1.2': __import__('app.vision', fromlist=['PROMPT_VERSION']).PROMPT_VERSION,
         '2.1': services.INTENT_PROMPT_VERSION,
-        '2.3': 'lexical-alias-1',
+        '2.3': recall_adapter.VERSION,
         '2.4': buyer_agent.REVIEW_PROMPT_VERSION,
         '1.4': concept_learning.PROMPT_VERSION,
     }
-    for kind in ('text', 'vision'):
-        for raw in config.get(kind, []):
-            if args.candidate and raw['id'] not in args.candidate:
-                continue
-            candidate = resolve_candidate(raw)
-            if not available(candidate):
+    slots = selected_slots(nodes, config, args.candidate)
+    ready = {}
+    for kind, group in slots.items():
+        ready[kind] = []
+        for candidate in group:
+            if available(candidate) or args.fixture:
+                ready[kind].append(candidate)
+            else:
                 unavailable.append(candidate['id'])
-                missing = [raw.get(name) for name in ('model_env', 'base_url_env', 'key_env')
-                           if name != 'model_env' or not raw.get('model')]
-                missing = [name for name in missing if not os.getenv(name or '', '')]
-                print(f"UNAVAILABLE {candidate['id']}: missing {missing}")
-                continue
-            model_rows[kind].append({'id': candidate['id'], 'model': candidate['model']})
-            settings = settings_for(kind, base, candidate)
+                print(f"UNAVAILABLE {candidate['id']}: missing model or credentials", file=sys.stderr)
+    counts = {node: len(datasets.load_rows(node, args.split)) for node in nodes}
+    plan = costs.request_plan(counts, ready, KIND, args.attempts, fixture=args.fixture)
+    if _over_budget(args, plan):
+        return 2
+    if not any(ready.values()) and '2.3' not in nodes:
+        print('No selected candidate can run.', file=sys.stderr)
+        return 2
+    for kind, group in ready.items():
+        for candidate in group:
+            model_rows[kind].append({k: candidate[k] for k in ('id', 'model', 'pricing')})
+            settings = base if args.fixture else settings_for(kind, base, candidate)
             for node in nodes:
                 if KIND[node] != kind:
                     continue
@@ -171,7 +209,7 @@ def cmd_real(args):
                 runs.append(runner.run_node(node, args.split, settings, candidate,
                                             fixture=args.fixture, attempts=args.attempts))
     if '2.3' in nodes:
-        print('running 2.3 (programmatic lexical recall)', file=sys.stderr)
+        print('running 2.3 (application search and buyer candidates on synthetic inventory)', file=sys.stderr)
         runs.append(runner.run_node('2.3', args.split, base, None,
                                     fixture=args.fixture, attempts=1))
     checks = {}
@@ -187,8 +225,12 @@ def cmd_real(args):
         'git_dirty': datasets.git_dirty(),
         'prompt_versions': prompt_versions,
         'models': model_rows,
+        'request_plan': plan,
+        'max_calls': args.max_calls,
+        'cost_accounting': costs.VERSION,
         'unavailable': unavailable,
         'fixture': bool(args.fixture),
+        'offline': bool(args.offline),
         'split': args.split,
         'generated_at': runner.now_iso(),
         'thresholds': thresholds,
@@ -196,6 +238,12 @@ def cmd_real(args):
     report.write_report(args.out, eval_manifest, runs, checks)
     print(json.dumps({'out': str(args.out), 'runs': len(runs), 'unavailable': unavailable,
                       'checks': checks}, ensure_ascii=False, indent=2))
+    if args.offline:
+        failed = any(check['rule'].get('hard') and not check['pass']
+                     for nodes in checks.values() for rules in nodes.values() for check in rules.values())
+        if failed:
+            print('Offline retrieval failed a required check. See results.json.', file=sys.stderr)
+            return 1
     return 0
 
 
@@ -270,9 +318,31 @@ def build_parser():
     check.add_argument('--config', default=str(HERE / 'models.json'))
     check.set_defaults(func=cmd_check_models)
 
+    def nonnegative(s):
+        n = int(s)
+        if n < 0:
+            raise argparse.ArgumentTypeError('must be nonnegative')
+        return n
+
+    def positive(s):
+        n = int(s)
+        if n < 1:
+            raise argparse.ArgumentTypeError('must be positive')
+        return n
+
+    def budget_flags(cmd):
+        cmd.add_argument('--attempts', type=positive, default=3)
+        cmd.add_argument('--max-calls', type=nonnegative,
+                         help='Refuse before execution if the planned request upper bound exceeds this limit.')
+
     dry = sub.add_parser('dry-run')
     dry.add_argument('--node', default='all')
     dry.add_argument('--split', default='sealed_test', choices=['all', 'dev', 'sealed_test'])
+    dry.add_argument('--config', default=str(HERE / 'models.json'))
+    dry.add_argument('--candidate', action='append', default=[])
+    dry.add_argument('--expected-input-tokens', type=nonnegative, help='Assumed input tokens for each request.')
+    dry.add_argument('--expected-output-tokens', type=nonnegative, help='Assumed output tokens for each request.')
+    budget_flags(dry)
     dry.set_defaults(func=cmd_dry_run)
 
     real = sub.add_parser('run')
@@ -282,9 +352,11 @@ def build_parser():
     real.add_argument('--thresholds', default=str(HERE / 'thresholds.json'))
     real.add_argument('--candidate', action='append', default=[])
     real.add_argument('--out', required=True)
-    real.add_argument('--attempts', type=int, default=3)
+    budget_flags(real)
     real.add_argument('--real', action='store_true')
     real.add_argument('--fixture', action='store_true')
+    real.add_argument('--offline', action='store_true',
+                      help='Run actual 2.3 retrieval without a provider. Exit 1 if a hard check fails.')
     real.set_defaults(func=cmd_real)
 
     cases = sub.add_parser('cases')

@@ -13,7 +13,7 @@ from sqlalchemy.exc import IntegrityError
 
 from .buyer_agent import Assessment, Evidence, ModelUnavailable, review_candidates
 from .models import Intent, Item, MatchJob, Notification, now
-from .negation import without_negated_term
+from .exclusions import exclusion_evidence, required_conflict
 from .recall_telemetry import RecallRound, freeze_round, shadow_loop
 from .telemetry import experiment_variant, record_event
 from .search import item_snapshot, matches_hard_constraints, recall_candidates_for_intent
@@ -50,26 +50,30 @@ def local_review(intent, item):
     evidence, questions = [], []
     verdict = 'MATCH'
     for term in intent['excluded_keywords']:
-        normalized = normalize(term)
-        # A negated exclusion is not positive evidence that the item has it.
-        positive = ' '.join(without_negated_term(normalize(field), normalized) for field in source)
-        if tokens_contain(positive, normalized):
-            quote = next((s[:160] for s in source if term in s), None)
-            # Pick an exact slice even when the term occurs late in a long description.
-            if quote is None:
-                quote = source[0][:160]
-            return Assessment(item_id=item['id'], verdict='NO_MATCH', evidence=[Evidence(criterion=term, quote=quote)], questions=[])
-        if not tokens_contain(text, normalized):
+        status, quote = exclusion_evidence(term, source)
+        if status == 'present':
+            return Assessment(item_id=item['id'], verdict='NO_MATCH',
+                              evidence=[Evidence(criterion=term, quote=quote)], questions=[])
+        if status == 'unknown':
             verdict = 'UNCERTAIN'
             questions.append(f'请确认商品是否具有“{term}”这一不接受的特征？')
     for term in intent['keywords']:
-        normalized = normalize(term)
-        if re.search(r'(?:不是|并非|不支持|不具备|不含|没有|非|无|不)' + re.escape(normalized), text):
-            quote = next((s for s in source if tokens_contain(normalize(s), normalized)), source[0])
-            return Assessment(item_id=item['id'], verdict='NO_MATCH', evidence=[Evidence(criterion=term, quote=quote[:160])], questions=[])
-        if tokens_contain(text, normalized):
-            quote = next((s for s in source if tokens_contain(normalize(s), normalized)), '')
-            evidence.append(Evidence(criterion=term, quote=quote[:160]))
+        normalized = normalize(term).strip()
+        status, quote = exclusion_evidence(term, source)
+        conflict = required_conflict(term, source)
+        if conflict:
+            quote = conflict
+            return Assessment(item_id=item['id'], verdict='NO_MATCH',
+                              evidence=[Evidence(criterion=term, quote=quote)], questions=[])
+        if status != 'present':
+            quote = None
+        # Family synonyms may provide required evidence after normalization.
+        quote = next((s[:160] for s in source if tokens_contain(normalize(s), normalized)), quote)
+        if quote:
+            evidence.append(Evidence(criterion=term, quote=quote))
+        else:
+            verdict = 'UNCERTAIN'
+            questions.append(f'请确认商品是否满足“{term}”这一条件？')
     for term in intent['preferences']:
         normalized = normalize(term)
         if not tokens_contain(text, normalized) or re.search(r'(?:不是|并非|不支持|不具备|不含|没有|非|无|不)' + re.escape(normalized), text):

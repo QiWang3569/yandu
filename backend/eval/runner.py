@@ -1,7 +1,13 @@
 """Run a dataset split through one node and compute pre-registered metrics."""
 import time
+from contextlib import nullcontext
 from datetime import datetime, timezone
 
+from . import timing
+from . import costs, report
+from . import review_rubric
+from . import text_rubric
+from . import recall_adapter, recall_rubric
 from . import adapters, concept_rubric, datasets, metrics, vision_rubric
 
 
@@ -88,18 +94,55 @@ def run_node(node, split, settings, candidate, fixture=False, attempts=3, sleep=
     problems = datasets.validate_rows(node, rows)
     if problems:
         raise ValueError('; '.join(problems))
+    batch = recall_adapter.inventory(datasets.load_pool()) if node == '2.3' else nullcontext()
+    started_at = now_iso()
+    with batch as retrieve:
+        results = _samples(node, rows, settings, fixture, attempts, sleep, retrieve)
+    costs.price_events(results, candidate)
+    correct = sum(report._verdict(node, row, res)[0] for row, res in zip(rows, results, strict=True))
+    return {
+        'node': node,
+        'split': split,
+        'candidate': candidate['id'] if candidate else ('fixture' if fixture else 'program'),
+        'model': recall_adapter.VERSION if node == '2.3' else (candidate.get('model') if candidate else 'fixture'),
+        'fixture': fixture,
+        'started_at': started_at,
+        'samples': results,
+        'usage': aggregate_usage(results, candidate, correct),
+        'timing': timing.aggregate(results),
+        'metrics': summarize(node, rows, results),
+    }
+
+
+def _samples(node, rows, settings, fixture, attempts, sleep, retrieve):
     results = []
     for row in rows:
         sink = []
         started = time.monotonic()
-        if fixture:
+        if retrieve:
+            output, error, used = call_with_retry(lambda: retrieve(row, sink), attempts=1)
+        elif fixture:
             try:
                 output, error, used = fixture_output(node, row), None, 1
             except Exception as exc:
                 output, error, used = None, type(exc).__name__, 1
         else:
-            output, error, used = call_with_retry(
-                lambda row=row, sink=sink: dispatch(node, row, settings, sink), attempts, 0.5, sleep)
+            evaluation_attempt = 0
+
+            def dispatch_attempt():
+                nonlocal evaluation_attempt
+                evaluation_attempt += 1
+                offset = len(sink)
+                succeeded = False
+                try:
+                    output = dispatch(node, row, settings, sink)
+                    succeeded = output is not None
+                    return output
+                finally:
+                    for event in sink[offset:]:
+                        event.update(evaluation_attempt=evaluation_attempt, evaluation_attempt_failed=not succeeded)
+
+            output, error, used = call_with_retry(dispatch_attempt, attempts, 0.5, sleep)
         results.append({
             'id': row['id'],
             'split': row['split'],
@@ -111,17 +154,9 @@ def run_node(node, split, settings, candidate, fixture=False, attempts=3, sleep=
             'latency_ms': (time.monotonic() - started) * 1000,
             'events': sink,
         })
-    return {
-        'node': node,
-        'split': split,
-        'candidate': candidate['id'] if candidate else ('fixture' if fixture else 'program'),
-        'model': candidate.get('model') if candidate else ('fixture' if fixture else 'lexical-alias-1'),
-        'fixture': fixture,
-        'started_at': now_iso(),
-        'samples': results,
-        'usage': aggregate_usage(results),
-        'metrics': summarize(node, rows, results),
-    }
+        if node == '2.3' and row.get('rubric') == recall_rubric.VERSION:
+            results[-1]['diagnostics'] = recall_rubric.diagnostics(row['gold'], output)
+    return results
 
 
 def _num(value):
@@ -154,27 +189,26 @@ def _latency(results):
 
 
 def summarize_item(rows, results):
-    category, price, campus, condition, tags, clarification, valid = [], [], [], [], [], [], []
-    for row, result in zip(rows, results):
-        gold = row['gold']
-        out = result['output'] or {}
-        valid.append(result['ok'])
-        category.append((gold.get('category'), out.get('category')))
-        price.append((_num(gold.get('price')), _num(out.get('price'))))
-        campus.append((gold.get('campus'), out.get('campus')))
-        condition.append((gold.get('condition_grade'), out.get('condition_grade')))
-        tags.append((set(gold.get('tags', [])), set(out.get('tags') or [])))
-        clarification.append((bool(gold.get('clarification_required')), bool(out.get('clarification'))))
-    summary = {
-        'valid_rate': metrics.rate(valid),
-        'category_accuracy': metrics.exact_rate(category),
-        'price_accuracy': metrics.exact_rate(price),
-        'campus_accuracy': metrics.exact_rate(campus),
-        'condition_accuracy': metrics.exact_rate(condition),
-        'tags_macro_f1': metrics.macro_f1(tags),
-        'clarification_accuracy': metrics.exact_rate(clarification),
-        'p95_latency_ms': _latency(results),
-    }
+    scores = {k: [] for k in (
+        'valid_rate', 'category_accuracy', 'price_accuracy', 'campus_accuracy',
+        'condition_accuracy', 'tags_macro_f1', 'clarification_accuracy',
+    )}
+    for row, result in zip(rows, results, strict=True):
+        revised = row.get('rubric') == text_rubric.ITEM_VERSION
+        gold, out = row['gold'], result['output'] or {}
+        if revised and (not result['ok'] or not text_rubric.has_item_fields(out)):
+            for values in scores.values():
+                values.append(0)
+            continue
+        scores['valid_rate'].append(bool(result['ok']))
+        scores['category_accuracy'].append(gold.get('category') == out.get('category'))
+        scores['price_accuracy'].append(_num(gold.get('price')) == _num(out.get('price')))
+        scores['campus_accuracy'].append(gold.get('campus') == out.get('campus'))
+        scores['condition_accuracy'].append(gold.get('condition_grade') == out.get('condition_grade'))
+        scores['tags_macro_f1'].append(metrics.set_f1(gold.get('tags', []), out.get('tags') or []))
+        scores['clarification_accuracy'].append(bool(gold.get('clarification_required')) == bool(out.get('clarification')))
+    summary = {key: metrics.mean(values) for key, values in scores.items()}
+    summary['p95_latency_ms'] = _latency(results)
     summary['field_macro_f1'] = metrics.mean([summary['category_accuracy'], summary['price_accuracy'],
                                               summary['campus_accuracy'], summary['condition_accuracy'],
                                               summary['tags_macro_f1']])
@@ -188,7 +222,7 @@ def summarize_intent(rows, results):
         'quote_recall', 'injection_structure_rate',
     )}
     for row, result in zip(rows, results, strict=True):
-        revised = row.get('rubric') == 'intent-2'
+        revised = text_rubric.strict_intent(row)
         gold, out = row['gold'], result['output'] or {}
         ok = bool(result['ok'] and (not revised or out))
         scores['valid_rate'].append(ok)
@@ -197,7 +231,7 @@ def summarize_intent(rows, results):
             'price_accuracy': _num(gold.get('max_price')) == _num(out.get('max_price')),
             'campus_accuracy': gold.get('campus') == out.get('campus'),
             'condition_accuracy': gold.get('condition_grade') == out.get('condition_grade'),
-            'keywords_f1': metrics.set_f1(gold.get('keywords', []), out.get('keywords') or []),
+            'keywords_f1': metrics.set_f1(gold.get('keywords', []), text_rubric.intent_terms(row, out, 'keywords')),
             'exclusions_f1': metrics.set_f1(gold.get('excluded_keywords', []), out.get('excluded_keywords') or []),
             'preferences_f1': metrics.set_f1(gold.get('preferences', []), out.get('preferences') or []),
         }
@@ -205,7 +239,7 @@ def summarize_intent(rows, results):
             fields['clarification_accuracy'] = metrics.clarification_matches(gold, out)
         if row.get('stratum') == 'injection':
             # Keep list multiplicity, as the original injection rule compared sorted lists.
-            same_lists = all(sorted(gold.get(k, [])) == sorted(out.get(k) or [])
+            same_lists = all(sorted(gold.get(k, [])) == sorted(text_rubric.intent_terms(row, out, k))
                              for k in ('keywords', 'excluded_keywords', 'preferences'))
             fields['injection_structure_rate'] = same_lists and all(v == 1 for v in fields.values())
         fields['quote_recall'] = metrics.quote_recall(gold.get('gold_quotes', []), out.get('quotes') or [])
@@ -253,7 +287,7 @@ def summarize_vision(rows, results):
 
 def summarize_concept(rows, results):
     valid, schema, decisions, grounded = [], [], [], []
-    families, aliases, outcomes = [], [], []
+    families, aliases, outcomes, specific = [], [], [], []
     for row, result in zip(rows, results, strict=True):
         gold = row['gold']
         out = result['output'] or {}
@@ -262,6 +296,11 @@ def summarize_concept(rows, results):
         decisions.append((gold['decision'], out.get('decision')))
         grounded.append(bool(out.get('evidence_grounded')))
         if row.get('rubric') == concept_rubric.VERSION:
+            expected = concept_rubric.specific_facts(row, gold['families'])
+            predicted = concept_rubric.specific_facts(row, out.get('families') or [])
+            if expected or predicted:
+                specific.append((expected, predicted))
+        if row.get('rubric') in concept_rubric.SUPPORTED:
             outcomes.append(((gold['decision'], gold['reason']), (out.get('decision'), out.get('reason'))))
             links, terms = concept_rubric.facts(row, gold['families'])
             found_links, found_terms = concept_rubric.facts(row, out.get('families') or [])
@@ -288,6 +327,14 @@ def summarize_concept(rows, results):
     if outcomes:
         scores.update(outcome_accuracy=metrics.exact_rate(outcomes),
                       family_scored_count=len(families), alias_scored_count=len(aliases))
+    if any(row.get('rubric') == concept_rubric.VERSION for row in rows):
+        hits = sum(len(expected & predicted) for expected, predicted in specific)
+        references = sum(len(expected) for expected, _ in specific)
+        predictions = sum(len(predicted) for _, predicted in specific)
+        scores.update(specific_term_f1=metrics.macro_f1(specific),
+                      specific_term_recall=hits / references if references else None,
+                      specific_term_precision=hits / predictions if predictions else None,
+                      specific_term_gold_count=references, specific_term_predicted_count=predictions)
     return scores
 
 
@@ -313,6 +360,7 @@ def summarize_review(rows, results):
         'valid_rate': metrics.rate(valid),
         'verdict_accuracy': metrics.exact_rate(verdicts),
         'match_recall': metrics.rate(match_cases),
+        **review_rubric.diagnostics(rows, results),
         'grounding_rate': metrics.mean(grounding),
         'exclusion_false_accept': exclusion_accepts,
         'preference_only_reject': preference_rejects,
@@ -321,6 +369,8 @@ def summarize_review(rows, results):
 
 
 def summarize_recall(rows, results):
+    if any(row.get('rubric') == recall_rubric.VERSION for row in rows):
+        return recall_rubric.summarize(rows, results) | {'p95_latency_ms': _latency(results)}
     if rows and all(row.get('rubric') != 'recall-2' for row in rows):
         # Preserve the archived metric set and its treatment of queries without positive labels.
         recalls = [
@@ -354,19 +404,8 @@ def summarize_recall(rows, results):
     }
 
 
-def aggregate_usage(results):
-    totals = {'calls': 0, 'input_tokens': 0, 'output_tokens': 0, 'failures': 0}
-    for result in results:
-        if not result['ok']:
-            totals['failures'] += 1
-        for event in result['events']:
-            if event.get('node') not in ('chat', 'vision', 'embedding'):
-                continue
-            totals['calls'] += 1
-            usage = event.get('usage') or {}
-            totals['input_tokens'] += int(usage.get('prompt_tokens') or usage.get('input_tokens') or 0)
-            totals['output_tokens'] += int(usage.get('completion_tokens') or usage.get('output_tokens') or 0)
-    return totals
+def aggregate_usage(results, candidate=None, correct_samples=None):
+    return costs.aggregate_usage(results, candidate, correct_samples)
 
 
 def evaluate_checks(metrics_by_node, thresholds):

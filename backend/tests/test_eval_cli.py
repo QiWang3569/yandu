@@ -150,8 +150,9 @@ def test_all_current_concept_references_are_reachable_by_production_validator(mo
     rows = datasets.load_rows('1.4')
     assert rows
     for row in rows:
-        assert row['rubric'] == 'concept-2'
+        assert row['rubric'] == 'concept-3'
         assignments = [{'name': family['name'], 'parent': family['parent'], 'aliases': family['aliases'],
+                        'specific_terms': family['specific_terms'],
                         'definition': '用于回归检查的商品族', 'evidence': row['input']['item']['title']}
                        for family in row['gold']['families']]
         payload = {'assignments': assignments}
@@ -167,8 +168,8 @@ def test_all_current_concept_references_are_reachable_by_production_validator(mo
     ([{'name': '耳机', 'aliases': []}, {'name': '其他', 'aliases': ['AirPods']}], 2 / 3, 0),
     ([{'name': '耳机', 'aliases': []}], 1, 0),
 ])
-def test_concept_scores_parent_and_new_alias_ownership(links, link_f1, alias_f1):
-    row = next(row for row in datasets.load_rows('1.4') if row['id'] == '1.4-009')
+def test_v4_concept_scores_parent_and_new_alias_ownership(links, link_f1, alias_f1):
+    row = next(row for row in datasets.load_rows('1.4', version=datasets.V4) if row['id'] == '1.4-009')
     sample = {'ok': True, 'output': {**runner.fixture_output('1.4', row), 'families': links},
               'latency_ms': 1}
     scores = runner.summarize_concept([row], [sample])
@@ -323,3 +324,29 @@ def test_run_cannot_overwrite_another_dataset_version(tmp_path):
     previous.write_text(original, encoding='utf-8')
     assert cli.main(['run', '--node', '2.3', '--fixture', '--out', str(tmp_path)]) == 2
     assert previous.read_text(encoding='utf-8') == original
+
+
+@pytest.mark.parametrize('family,passes,recall', [
+    ({'name': '耳机', 'specific_terms': ['AIRPODS PRO 2']}, True, 1),
+    ({'name': '耳机', 'aliases': ['AirPods Pro 2']}, False, 0),
+    ({'name': '耳机', 'specific_terms': ['AirPods']}, False, 0),
+    ({'name': '耳机', 'specific_terms': ['AirPods Pro 3']}, False, 0),
+    ({'name': '音箱', 'specific_terms': ['AirPods Pro 2']}, False, 0),
+    ({'name': '耳机', 'specific_terms': ['AirPods Pro 2'], 'aliases': ['AirPods']}, False, 1),
+])
+def test_v5_concept_requires_specific_model_and_family(family, passes, recall):
+    row = next(row for row in datasets.load_rows('1.4') if row['id'] == '1.4-009')
+    sample = {'ok': True, 'output': {**runner.fixture_output('1.4', row), 'families': [family]},
+              'latency_ms': 1}
+    scores = runner.summarize_concept([row], [sample])
+    assert scores['specific_term_gold_count'] == 1
+    assert scores['specific_term_recall'] == recall
+    assert report._verdict('1.4', row, sample)[0] is passes
+
+
+def test_specific_term_scores_preserve_manufacturer_and_model_variants_only():
+    row = next(row for row in datasets.load_rows('1.4') if row['id'] == '1.4-011')
+    gold = runner.fixture_output('1.4', row)
+    for name, passes in [('米家台灯 Pro', True), ('小米米家台灯 Pro', True), ('米家台灯', False)]:
+        out = {**gold, 'families': [{'name': '台灯', 'specific_terms': [name]}]}
+        assert report._verdict('1.4', row, {'ok': True, 'output': out})[0] is passes

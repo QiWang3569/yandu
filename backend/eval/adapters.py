@@ -15,6 +15,7 @@ from app.schemas import CATEGORIES
 from app.vision import SYSTEM_PROMPT, VisionDraft, VisionService
 
 from .datasets import DATASET_DIR
+from .text_rubric import has_item_fields
 
 
 def text_settings(settings, model, url, key):
@@ -32,7 +33,9 @@ def embedding_settings(settings, model, url, key):
 
 
 def run_item(raw, settings, sink):
-    parsed = services.parse_item(raw, settings, observer=sink.append)
+    parsed = services.parse_item(raw, settings, observer=sink.append, allow_local_fallback=False)
+    if settings.ai_mode != 'local' and not has_item_fields(parsed.model_dump(exclude_unset=True)):
+        raise ValueError('item model returned no fields')
     return {
         'title': parsed.title,
         'category': parsed.category,
@@ -85,6 +88,7 @@ def concept_catalog(rows):
             'parent': ids.get(parent),
             'category': row.get('category'),
             'aliases': list(row.get('aliases', [])),
+            'specific_terms': list(row.get('specific_terms', [])),
         })
     return catalog
 
@@ -102,6 +106,9 @@ def _concept_db(catalog):
                                       parent_id=row['parent'], category=row['category'], source='fixture'))
                 for alias in row.get('aliases', []):
                     db.add(models.ConceptAlias(alias=alias.lower(), concept_id=row['id'], source='fixture'))
+                for term in row.get('specific_terms', []):
+                    db.add(models.ConceptAlias(alias=term.lower(), concept_id=row['id'],
+                                               source=concept_learning.concepts.SPECIFIC_SOURCE))
             db.flush()
             yield db
     finally:
@@ -116,7 +123,8 @@ def _family_names(plan, catalog):
     parents.update({concept_id: row['parent'] for concept_id, row in plan.new.items()})
     return [{'name': names.get(concept_id, concept_id),
              'parent': names.get(parents.get(concept_id)) if parents.get(concept_id) else None,
-             'aliases': list(plan.aliases.get(concept_id, []))}
+             'aliases': list(plan.aliases.get(concept_id, [])),
+             'specific_terms': list(plan.specific_terms.get(concept_id, []))}
             for concept_id in plan.links]
 
 
@@ -201,41 +209,10 @@ def run_vision(specs, note, settings, sink):
     return result.model_dump(mode='json')
 
 
-def _normalized(text):
-    return services.normalize(text)
-
-
-def lexical_rank(parsed, excluded, pool, k=10):
-    """Retrieval-stage ranking with the same alias table as production."""
-    keywords = [_normalized(word) for word in parsed.get('keywords', []) if word.strip()]
-    excluded = [_normalized(word) for word in excluded if word.strip()]
-    ranked = []
-    for item in pool:
-        text = _normalized(' '.join([item['title'], item['description'], *item.get('tags', [])]))
-        if any(term and services.tokens_contain(text, term) for term in excluded):
-            continue
-        if parsed.get('category') and item['category'] != parsed['category']:
-            continue
-        if parsed.get('max_price') is not None and item['price'] > parsed['max_price']:
-            continue
-        if parsed.get('campus') not in (None, '不限校区') and item['campus'] not in (parsed['campus'], '不限校区'):
-            continue
-        if parsed.get('condition_grade'):
-            order = ['全新', '95新', '9成新', '8成新', '基本可用']
-            if order.index(item['condition_grade']) > order.index(parsed['condition_grade']):
-                continue
-        score = sum(services.tokens_contain(text, term) for term in keywords) / len(keywords) if keywords else 0.0
-        if score > 0:
-            ranked.append((item['id'], score, item['price']))
-    ranked.sort(key=lambda row: (-row[1], row[2], row[0]))
-    return [row[0] for row in ranked[:k]]
-
-
 def run_recall(row, pool, sink):
-    parsed = row['parsed']
-    ranked = lexical_rank(parsed, parsed.get('excluded_keywords', []), pool)
-    sink.append({'node': 'recall', 'model': 'lexical-alias', 'ranked': len(ranked)})
-    return {'ranked': ranked}
+    from .recall_adapter import inventory
+    with inventory(pool) as retrieve:
+        return retrieve(row, sink)
 
 
 def pool_categories(pool):

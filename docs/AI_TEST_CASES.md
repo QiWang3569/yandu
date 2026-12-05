@@ -8,13 +8,26 @@
 - 模型桩：`httpx.MockTransport` + `monkeypatch` 替换供应商 HTTP 客户端；单元测试不访问真实网络，不使用真实密钥。
 - 数据隔离：每个用例使用临时 SQLite 数据库与临时 `data_dir`，不触碰开发数据。
 - 断言层次：协议合法性（strict JSON/Schema）、护栏（引文逐字、排除项、偏好不拒绝）、状态机（草稿→发布、任务暂停/恢复/重试）、权限与脱敏。
-- [历史评测](AI_EVALUATION.md)记录了远程模型的实际输出。当前 [v4 流水线样本](../backend/eval/datasets/manifest.json)用于离线回归，修订答案仍需人工复核。
+- [历史评测](AI_EVALUATION.md)记录了远程模型的实际输出。当前 [v5 流水线样本](../backend/eval/datasets/manifest.json)用于离线回归，94 条记录标为待逐题复核。
 
-运行方式（仓库根目录）：
+在仓库根目录激活 Python 环境后运行测试。
 
 ```bash
-./.venv/Scripts/python.exe -m pytest backend/tests -q
+cd backend
+python -m pytest -q
 ```
+
+### v5 的判分回归
+
+| 场景 | 预期行为 | 测试 |
+|---|---|---|
+| 空输出与拆词 | 1.1 的空结果不获分。2.1 接受题目明确允许的合写，缺词或改变条件角色仍扣分 | `test_eval_text_rubric.py` |
+| 指定系列或型号 | 搜族名可找到具体型号，搜完整型号需有对应证据，普通同族商品仍可作备选 | `test_concepts.py::test_model_names_are_one_way_even_if_old_proposal_calls_them_aliases`、`test_eval_cli.py::test_v5_concept_requires_specific_model_and_family` |
+| 前十条与全部页面 | 分别统计首页和展示完全部页面的召回，用应用函数取代蹲前 10 件。弱相关可展示，未标注项单列 | `test_eval_app_retrieval.py` |
+| 缺排除证据 | 归为待确认并保留。明示冲突须剔除，遗漏可能答案计入漏项 | `test_review_quality.py` |
+| 版本与离线执行 | v4 旧答案仍可校验，2.3 离线运行不需要服务商，硬性检查失败返回非零退出码 | `test_eval_versions.py` |
+
+完整命令见[离线检索回放](AI_EVALUATION.md#如何检查是否漏掉答案)。
 
 ## 2. 八节点覆盖矩阵
 
@@ -133,7 +146,7 @@
 | 错误 | 预算/校区/成色/自我排除硬过滤 | 不匹配项不进入候选，预算外商品不因偏好放行 | `test_workflows.py::test_hard_filters_budget_campus_condition_and_self_exclusion` |
 | 正常 | 概念层级展开 | “电脑”命中学习到父类为电脑的笔记本；“笔记本”不反向命中父类 | `test_concepts.py::test_model_learning_persists_family_hierarchy_and_links` |
 | 正常 | 发布后物化商品-概念链接 | `item_concepts` 写入学习到的概念，查询走链接表 | `test_concepts.py::test_model_learning_persists_family_hierarchy_and_links`、`test_runner_applies_stubbed_proposal` |
-| 边界 | 产品与配件隔离 | 鼠标不召回鼠标垫；列表与智能搜索同样生效 | `test_concepts.py::test_learned_accessory_does_not_join_product_family` |
+| 边界 | 产品与配件隔离 | 鼠标垫可以作为相关备选展示，不能作为鼠标的明确匹配 | `test_concepts.py::test_learned_accessory_does_not_join_product_family` |
 | 边界 | 整词匹配 | 规范化后按词序列匹配，子串不误命中 | `test_concepts.py::test_learned_accessory_does_not_join_product_family`、`test_legacy_table_is_used_only_for_local_mode` |
 | 回归 | 查询期零模型调用 | 学习完成后，列表与智能搜索只读目录快照 | `test_concepts.py::test_query_time_never_calls_the_model` |
 
@@ -178,7 +191,9 @@
 | 错误 | fixture 或未校验报告冒充最终结果 | `verify` 拒绝 | `test_eval_cli.py::test_fixture_report_cannot_be_verified_as_final`、`test_unverified_report_rejected` |
 | 回归 | 观测回调可选 | 不传回调时返回结果不变；传入时收到 usage/耗时；失败事件不含密钥 | `test_buyer_agent.py::test_observability_callback_is_optional_and_reports_usage` |
 
-## 12. 实际运行结果
+## 12. 历史运行结果
+
+以下用例和统计保留原测量时的结果。配件展示、资料不足的复核判定及评分方法已在 v5 调整，当前行为见第 1 节。
 
 ### 12.1 每模块 5 正确 + 5 错误样例
 

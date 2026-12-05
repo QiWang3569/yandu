@@ -25,6 +25,9 @@ jobs:
       - name: Validate AI pipeline datasets
         working-directory: backend
         run: python -m eval.cli dry-run --split all
+      - name: Check application search on the pipeline inventory
+        working-directory: backend
+        run: python -m eval.cli run --offline --node 2.3 --split all --out ../test-results/pipeline-retrieval
       - name: Validate model evaluation cases
         run: python scripts/run_model_eval.py validate
       - name: Run offline model baseline
@@ -35,8 +38,8 @@ jobs:
         run: python scripts/run_model_eval.py validate --cases evals/search_benchmark/cases --model-config evals/models.search.json --relations evals/search_benchmark/relations.json
       - name: Run search and metamorphic baseline
         run: python scripts/run_model_eval.py run --cases evals/search_benchmark/cases --model-config evals/models.search.json --models local-rules,oracle --relations evals/search_benchmark/relations.json --policy evals/selection_policy.search.json --repeats 3 --output test-results/search-eval
-      - name: Compare search regression baseline
-        run: python scripts/run_model_eval.py compare --baseline evals/baselines/search-v1.3 --current test-results/search-eval --output test-results/search-regression --fail-on-regression
+      - name: Compare search regression baseline with draft tail labels and archive strict diagnostics
+        run: python scripts/run_model_eval.py compare --baseline evals/baselines/search-v1.3 --current test-results/search-eval --output test-results/search-regression --tail-policy evals/tail_policy.search.v1.json --fail-on-regression
       - name: Upload evaluation reports
         if: always()
         uses: actions/upload-artifact@v4
@@ -45,6 +48,7 @@ jobs:
           path: |
             test-results/model-eval
             test-results/model-regression
+            test-results/pipeline-retrieval
             test-results/search-eval
             test-results/search-regression
           if-no-files-found: ignore

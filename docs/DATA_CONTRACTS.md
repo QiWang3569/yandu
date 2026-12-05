@@ -76,14 +76,40 @@ Linux 的 [CI](../.github/workflows/checks.yml) 会用合成数据在一次性 P
 | 模型配置、评分策略和逐次运行产物 | 模型配置含版本及模型清单，模型 ID 不可重复；远程配置引用环境变量名。策略按任务设门槛及适用状态。每次运行保留 manifest、输入/策略快照、逐例 JSONL 和汇总 CSV/JSON/报告。现有回归比较检查完整性、用例及评分条件。本次把重复字段检查接入回归比较、漏召回分析和实验汇总的归档读取。JSONL 逐行解析，空行跳过；坏记录带文件名与实际行号报错。[配置](../evals/providers.py) · [报告格式](MODEL_EVALUATION.md) |
 | 备份、运维配置及衍生文件 | 数据库 dump、图片卷归档、发布清单（提交、批次、校验值）、部署 YAML 和环境变量分别管理。日常备份先生成临时文件，检查归档可列出后才发布；文件可列目录仍需结合恢复验证。配置在启动时检查允许的服务模式、端点和凭据是否具备。CI 附件由相应任务生成，内容沿用评测输出格式；Markdown/PDF 报告由实验数据派生，数值要回溯至相应数据版本。[备份](../scripts/backup_postgres.sh) · [发布记录](DEPLOYMENT_CURRENT.md) · [环境配置](../backend/app/config.py) · [CI 评测](../.github/workflows/model-evaluation.yml) |
 
+### 本地模型比较产物
+
+12 月 5 日九款模型的汇总另有本地实验包。实现及文件名随实验版次保存。国内历史答卷与国外 v5 新调用的详细口径由各自运行清单标明。
+
+| 数据与存储形式 | 单条记录、关联键和核验口径 |
+|---|---|
+| 单题运行与单次请求，JSONL | 国外 v5 包的 `run-samples.jsonl` 由模型、节点、题号关联分区、有效状态、结构化输出、错误及单题耗时（毫秒）。`run-calls.jsonl` 另含尝试号、请求开始时间、单次 HTTP 耗时（秒）、状态、返回型号、用量与提示内容摘要。重试沿用题号，保留各次尝试。包中 `verify.py` 对照题号、型号、同题提示哈希及请求数。 |
+| 原判、离线格式复核与费用，JSON/CSV | 冻结清单含题集版本及文件哈希；逐题结果按模型、节点、题号关联参考答案与差异。国外 v5 的 `format-replay.json` 单列复核变化；`summary.json` 的模块与总量关联题数、通过数、可归属费用和延迟。无有效输出的题计入正式分母，未返回用量的请求费用保持未知。 |
+| 七牛首 token 服务监控，按日 JSON | 通过模型 ID 和日期定位 `daily_stats`；`ttft.avg/p50/p95` 的单位为毫秒，展示时换成秒。近期值按有记录的日期等权计算，空记录保留为缺测。记录兼容别名、采样日期及有效天数；完整应答耗时由燕渡调用记录另行计算。 |
+| 汇报与逐题浏览，PDF/HTML/ZIP | PDF 和 HTML 从版本化记录生成。原始包附文件校验值及本次复算程序。比较模型时同时保留题集、生成提示版本、评分器与计时起止点，避免把历史答卷离线重判记作一次新推理。 |
+
+### 评测商品池与候选召回
+
+`backend/eval/datasets/items_pool_2_3.jsonl` 每行是一件合成商品。当前 v5 有 60 件，与 30 条检索需求组合。商品数据和查询的匹配标签分别保存。浏览器展示使用的商品 ID 与标签里引用的 ID 必须来自同一商品池。
+
+| 字段 | 文件约束 |
+|---|---|
+| `id` | 1–36 字的唯一字符串，必须已经去掉首尾空白，与检索答案逐字关联。 |
+| `title`、`description` | 标题 2–120 字，快照描述 1–3000 字。历史合成素材有 4 字描述，真实用户发帖仍须满足发布接口的 5 字下限。 |
+| `price` | JSON 数字，单位元，0–999999，最多两位有效小数；进临时检索库时用十进制定点换算整数分。 |
+| `category`、`campus`、`condition_grade` | 三个字段均必填，沿用商品发布的类目、校区和成色枚举。 |
+| `tags` | 必填字符串数组，数量最多 8，每项 1–30 字；保留空数组，拒绝重复或未清理的标签。 |
+
+此前冻结程序只比较商品 ID；一条写成 `39.999` 元的记录可以进入清单，重放时被截成 3999 分。现在冻结、清单核验和检索商品装载均执行[商品池 Schema](../backend/eval/pool_schema.py)。错误报告指出文件、物理行号、商品 ID 和不合格字段，维护者据此修正源数据。现有三版商品池各 60 条均符合契约。[冻结与装载](../backend/eval/datasets.py) · [检索重放](../backend/eval/recall_adapter.py) · [反例测试](../backend/tests/test_eval_pool_schema.py)
+
 ## 可重复核验
 
 在仓库根目录，使用已安装项目依赖的 Python 执行。下列命令使用仓库样本和临时测试数据。
 
 ```bash
+python -m pytest -q backend/tests/test_eval_pool_schema.py
 python scripts/run_model_eval.py validate
 python scripts/run_model_eval.py validate --cases evals/search_benchmark/cases --model-config evals/models.search.json --relations evals/search_benchmark/relations.json
 python -m pytest -q evals/tests/test_data_contracts.py evals/tests/test_scoring.py::test_loader_rejects_duplicate_json_keys_and_nan backend/tests/test_password_auth.py backend/tests/test_vision.py backend/tests/test_batch_metrics.py backend/tests/test_feedback.py backend/tests/test_concepts.py
 ```
 
-前两条分别核验 48 条开发用例、80 条搜索用例及其 52 件商品和 12 组成对关系。第三条覆盖密码、识图附件、批量核对、反馈、概念学习和 JSON 输入异常；同一商品的两个价格字段须报 `duplicate JSON key: price_cents`。不同商品各有自己的同名字段，合法的 UTF-8 BOM 文件仍可读取。运行清单出现两个 complete 或一个评分对象出现两个 passed 也会被拒绝。数据通过 Schema 表示格式和引用符合约定；模型是否分对类、买家是否真正满意需要标注或后续行为单独验证。
+两条 `validate` 命令分别核验 48 条开发用例、80 条搜索用例及其 52 件商品和 12 组成对关系。最后一条覆盖密码、识图附件、批量核对、反馈、概念学习和 JSON 输入异常；同一商品的两个价格字段须报 `duplicate JSON key: price_cents`。不同商品各有自己的同名字段，合法的 UTF-8 BOM 文件仍可读取。运行清单出现两个 complete 或一个评分对象出现两个 passed 也会被拒绝。数据通过 Schema 表示格式和引用符合约定；模型是否分对类、买家是否真正满意需要标注或后续行为单独验证。

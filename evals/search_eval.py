@@ -247,7 +247,7 @@ def evaluate_search(case, profile, key, context, *, client, sleep):
     return result
 
 
-def score_search(case, output, error, score_parse):
+def score_search(case, output, error, score_parse, *, allowed_tail=None):
     target = case['expected']
     valid = (isinstance(output, dict) and set(output) == {'parsed', 'ranked_item_ids', 'total'}
              and isinstance(output['parsed'], dict) and isinstance(output['ranked_item_ids'], list)
@@ -284,8 +284,19 @@ def score_search(case, output, error, score_parse):
         recall_at_10=sum(rank <= 10 for rank in hits) / len(gold) if eligible else None,
         zero_result_error=(len(ids) == 0) if eligible and valid and error is None and metrics['schema_valid'] else None)
     if applicable:
-        result['checks'].append({'field': 'retrieval_exact', 'passed': valid and error is None and set(ids) == gold,
-                                 'expected': sorted(gold), 'actual': ids})
+        exact = valid and error is None and set(ids) == gold
+        if allowed_tail is None:
+            result['checks'].append({'field': 'retrieval_exact', 'passed': exact,
+                                     'expected': sorted(gold), 'actual': ids})
+        else:
+            # Evaluate the actual order, preserving the positions used by MRR/AP/recall.
+            head, rest = ids[:len(gold)], ids[len(gold):]
+            allowed = set(allowed_tail) if gold else set()
+            passed = (valid and error is None and metrics['schema_valid'] and set(head) == gold
+                      and set(rest) <= allowed)
+            metrics['retrieval_exact'] = exact
+            result['checks'].append({'field': 'retrieval_head_and_tail', 'passed': passed,
+                                     'expected': sorted(gold), 'allowed_tail': sorted(allowed), 'actual': ids})
     if target.get('preferred_item_ids'):
         preferred = set(target['preferred_item_ids'])
         relevant_order = [item_id for item_id in ids if item_id in gold]

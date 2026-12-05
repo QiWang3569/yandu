@@ -422,10 +422,66 @@ def _read_run(directory):
 
 def _passed_search_checks(row):
     return {check['field'] for check in (row.get('score') or {}).get('checks', [])
-            if check['field'] in ('min_price', 'preference_order') and check['passed'] is True}
+            if check['field'] in ('min_price', 'preference_order', 'retrieval_head_and_tail') and check['passed'] is True}
 
 
-def compare_runs(baseline_dir, current_dir, output_dir):
+def _rescore_tail(directory, manifest, records, policy):
+    from .common import digest
+    from .scoring import score_case
+    from .search_eval import score_search
+
+    if policy.get('version') != 'search-tail-v1' or not policy.get('provenance'):
+        raise ValueError('Unknown or undocumented tail policy')
+    snapshots = read_json(Path(directory) / 'cases.json')
+    catalog = manifest['catalog']
+    for key, value in [('dataset_hash', snapshots), ('catalog_hash', catalog)]:
+        if digest(value) != policy.get(key) or digest(value) != manifest.get(key):
+            raise ValueError(f'Tail policy requires its complete frozen {key}')
+    cases = {c['id']: c for c in snapshots}
+    if {c['id']: c['hash'] for c in manifest['cases']} != {i: digest(c) for i, c in cases.items()}:
+        raise ValueError('Tail policy requires all original manifest cases')
+    items = {i['id']: i for i in catalog['items']}
+    tails = {}
+    for group in policy['judgments']:
+        extra = group['tail_ids']
+        if (not group.get('reason') or not isinstance(extra, list) or not extra
+                or not set(items).issuperset(extra) or len(set(extra)) != len(extra)
+                or not isinstance(group['case_ids'], list) or not group['case_ids']):
+            raise ValueError('Invalid tail judgments')
+        for cid in group['case_ids']:
+            if cid in tails or cid not in cases:
+                raise ValueError(f'Duplicate or unknown tail case {cid}')
+            target = cases[cid]['expected']
+            gold = set(target['relevant_item_ids'])
+            if not gold or gold.intersection(extra) or target['oracle_intent']['excluded_keywords']:
+                raise ValueError(f'Invalid tail case {cid}')
+            spec = target['oracle_intent']
+            for key in extra:
+                item = items[key]
+                campus, price = spec['campus'], item['price_cents']
+                if (item['status'] != 'ACTIVE'
+                        or (spec['category'] and spec['category'] != item['category'])
+                        or (campus not in (None, '不限校区') and item['campus'] not in (campus, '不限校区'))
+                        or (spec['max_price'] is not None and price > round(spec['max_price'] * 100))
+                        or (target.get('min_price') is not None and price < round(target['min_price'] * 100))
+                        or spec['condition_grade'] is not None):
+                    raise ValueError(f'Unsupported or conflicting constraint on tail {cid}/{key}')
+            tails[cid] = extra
+    admitted = []
+    for row in records:
+        case = cases[row['case_id']]
+        if case['task'] != 'smart_search':
+            raise ValueError('Tail policy requires search records')
+        score = score_search(case, row['output'], row['error'], score_case, allowed_tail=tails.get(case['id'], ()))
+        row['score'] = score
+        if score['metrics'].get('retrieval_exact') is False and any(
+                c['passed'] and c['field'] == 'retrieval_head_and_tail' for c in score['checks']):
+            admitted.append({'case_id': case['id'], 'model': row['model'], 'repeat': row['repeat'],
+                             'ranked_item_ids': row['output']['ranked_item_ids']})
+    return admitted
+
+
+def compare_runs(baseline_dir, current_dir, output_dir, *, tail_policy=None):
     baseline, before = _read_run(baseline_dir)
     current, after = _read_run(current_dir)
     errors = []
@@ -475,6 +531,17 @@ def compare_runs(baseline_dir, current_dir, output_dir):
         raise ValueError("无法比较：没有共有且未修改、模型支持的用例")
     if any(key not in old or key not in new for key in expected):
         raise ValueError("无法比较：共有用例存在缺失记录，不能静默排除失败或未运行样本")
+    tail_report = None
+    if tail_policy is not None:
+        from .common import digest
+        policy = read_json(tail_policy)
+        if old_cases != new_cases or set(old) != expected or set(new) != expected:
+            raise ValueError('Tail comparison requires complete, unchanged cases on both sides')
+        tail_report = {'policy': policy, 'policy_hash': digest(policy),
+                       'baseline_admitted_tails': _rescore_tail(baseline_dir, baseline, before, policy),
+                       'current_admitted_tails': _rescore_tail(current_dir, current, after, policy)}
+        strict = compare_runs(baseline_dir, current_dir, Path(output_dir) / 'strict')
+        tail_report['strict_has_regressions'] = strict['has_regressions']
     regressions, score_regressions, improvements, prompt_changes = [], [], [], []
     ranking_regressions, search_check_regressions = [], []
     grouped = defaultdict(list)
@@ -519,6 +586,8 @@ def compare_runs(baseline_dir, current_dir, output_dir):
                               "after_pass_rate": sum(b for _, b in pairs) / len(pairs)} for key, pairs in sorted(grouped.items())]}
     output_dir = Path(output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
+    if tail_report is not None:
+        comparison['tail_comparison'] = tail_report
     _write_json(output_dir / "comparison.json", comparison)
     lines = ["# 燕渡模型评测回归比较", "", f"基线：{_cell(comparison['baseline_run'])}；当前：{_cell(comparison['current_run'])}。",
              f"比较 {len(stable)} 个共有且未修改的用例、{len(expected)} 条结果；新增 {len(comparison['added_cases'])} 例，删除 {len(comparison['removed_cases'])} 例，修改 {len(changed)} 例。",
@@ -539,5 +608,13 @@ def compare_runs(baseline_dir, current_dir, output_dir):
         lines += ['', '## 搜索断言退化', '']
         lines.extend(f"- `{_cell(r['case_id'])}`／`{_cell(r['model'])}`／第 {r['repeat']} 次／`{r['field']}`"
                      for r in search_check_regressions)
+    if tail_report is not None:
+        lines[2:2] = [
+            f"本报告使用备选项草案 `{policy['version']}`，对两次运行的原始结果逐条重算。"
+            "全部正例必须占据前 N 位。之后只允许列出草案明确登记的备选项。",
+            policy['provenance'],
+            f"两侧分别有 {len(tail_report['baseline_admitted_tails'])} 和 {len(tail_report['current_admitted_tails'])} "
+            "条记录因备选项规则通过检索检查。见 [原版严格比较](strict/comparison.md) 和 comparison.json。", '',
+        ]
     (output_dir / "comparison.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
     return comparison

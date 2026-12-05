@@ -1,11 +1,11 @@
 {
   "schema": 2,
-  "version": "2026-12-05-v4",
-  "frozen_at": "2026-12-05T06:00:01Z",
-  "git_sha_at_freeze": "235724dc2be92310b988efc5bfb6447181d6c440",
-  "frozen_by": "AI-assisted revision, pending review",
+  "version": "2026-12-05-v5",
+  "frozen_at": "2026-12-05T08:06:05Z",
+  "git_sha_at_freeze": "149d7f612ad5cc0d2198914f6bd1bc654a3a7614",
+  "frozen_by": "AI-assisted revision, pending item-level review",
   "purpose": "regression_only",
-  "source_version": "2026-11-23-v3",
+  "source_version": "2026-12-05-v4",
   "hash_format": "sha256; LF for JSONL, raw bytes for images",
   "splits": {
     "dev": 55,
@@ -13,7 +13,7 @@
   },
   "files": {
     "item_text_1_1.jsonl": {
-      "sha256": "27b67b8bce682d49e7bf06e2b16d4b1e3ad5b721f4f2f09ccebfc45eb3cea444",
+      "sha256": "48bb74c978fd9c2c85a45f293ad3f1dedce80f42a60acfd4cd01e58ad91a83f2",
       "rows": 20,
       "annotators": [
         "A",
@@ -36,7 +36,7 @@
       }
     },
     "intent_2_1.jsonl": {
-      "sha256": "89c52f1a0a81f64c6317a7f31926e19665898d0025f8b90616a6d188061291ba",
+      "sha256": "c7708d090ab8b259f8ba035db6d6fefe2d6ee04a663487cc075f01206860e271",
       "rows": 30,
       "annotators": [
         "A",
@@ -48,10 +48,9 @@
       }
     },
     "recall_2_3.jsonl": {
-      "sha256": "ede2908ca44e49d398689a25305cb2e7ddf293027c338e869e4e05235829dae0",
+      "sha256": "c93ed7b3d2d0116de8fd38509045a9637a46f6368dfc5527dbd13f2e4bf4e0de",
       "rows": 30,
       "annotators": [
-        "A",
         "AI-revised, pending review"
       ],
       "splits": {
@@ -60,7 +59,7 @@
       }
     },
     "review_2_4.jsonl": {
-      "sha256": "b49dc3eb94eaf40f9d84b626278b14c986175a05ab6c2ed4e08ac9ddc75e5bed",
+      "sha256": "28cc93bcd8f3eb37d70d2b19be4a5e161a52280c6deb24541ec7552fc659922a",
       "rows": 30,
       "annotators": [
         "A",
@@ -72,7 +71,7 @@
       }
     },
     "concepts_1_4.jsonl": {
-      "sha256": "a69b2b2b947436d7127b7c45a439f10bf6d85a87a5f8da0676755a81ab954a8b",
+      "sha256": "a61031c068390d7621dd5d8d3fcbfc2ed06c13d7df5ee0c0a8b30c7356bbae80",
       "rows": 16,
       "annotators": [
         "AI-drafted, pending review"
