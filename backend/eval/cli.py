@@ -69,7 +69,7 @@ def selected_nodes(value):
 
 def cmd_freeze(args):
     manifest = datasets.build_manifest(args.version, args.frozen_at, args.annotator)
-    datasets.MANIFEST_PATH.write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding='utf-8')
+    datasets.MANIFEST_PATH.write_text(json.dumps(manifest, ensure_ascii=False, indent=2)+'\n', encoding='utf-8')
     print(json.dumps(manifest, ensure_ascii=False, indent=2))
 
 
@@ -116,10 +116,10 @@ def cmd_dry_run(args):
             return 2
         counts[node] = len(rows)
     ok, details = datasets.verify_manifest()
-    calls = sum(counts.values())
+    calls = sum(count for node, count in counts.items() if KIND[node] != 'program')
     print(json.dumps({'split': args.split, 'rows': counts, 'estimated_model_calls': calls,
                       'dataset_manifest_ok': ok, 'dataset_manifest': details}, ensure_ascii=False, indent=2))
-    return 0
+    return 0 if ok else 2
 
 
 def cmd_real(args):
@@ -130,11 +130,15 @@ def cmd_real(args):
     config = load_models(args.config)
     thresholds = load_thresholds(args.thresholds)
     ok, details = datasets.verify_manifest()
-    if args.real and not ok:
-        print(f'refusing real run: dataset manifest mismatch {details}', file=sys.stderr)
+    if not ok:
+        print(f'refusing run: dataset manifest mismatch {details}', file=sys.stderr)
+        return 2
+    manifest = load_json(datasets.MANIFEST_PATH)
+    previous = Path(args.out) / 'results.json'
+    if previous.is_file() and load_json(previous).get('manifest', {}).get('dataset_version') != manifest['version']:
+        print('refusing to overwrite a report for another dataset version, choose a new --out', file=sys.stderr)
         return 2
     base = Settings()
-    manifest = json.loads(datasets.MANIFEST_PATH.read_text(encoding='utf-8')) if datasets.MANIFEST_PATH.exists() else {}
     model_rows = {'text': [], 'vision': []}
     unavailable = []
     runs = []
@@ -176,7 +180,8 @@ def cmd_real(args):
         checks.setdefault(run['candidate'], {})[run['node']] = node_checks[run['node']]
     eval_manifest = {
         'dataset_version': manifest.get('version'),
-        'dataset_sha': {name: meta['sha256'] for name, meta in manifest.get('files', {}).items()},
+        'dataset_sha': datasets.manifest_hashes(manifest),
+        'dataset_purpose': manifest.get('purpose'),
         'dataset_verified': ok,
         'git_sha': datasets.git_sha(),
         'git_dirty': datasets.git_dirty(),
@@ -194,13 +199,37 @@ def cmd_real(args):
     return 0
 
 
+def check_recorded_dataset(data):
+    manifest = data.get('manifest', {})
+    version, hashes = manifest.get('dataset_version'), manifest.get('dataset_sha')
+    if not version or not hashes:
+        return False, {'report': 'missing dataset version or hashes'}
+    ok, details = datasets.verify_manifest(version, hashes)
+    if not ok:
+        return ok, details
+    for run in data.get('runs', []):
+        node, split = run.get('node'), run.get('split')
+        if node not in NODES or split not in (*datasets.SPLITS, 'all') or split != manifest.get('split'):
+            return False, {'unexpected_run': [node, split]}
+        rows = datasets.load_rows(node, split, version)
+        wanted = {(r['id'], r['split']) for r in rows}
+        found = [(r.get('id'), r.get('split')) for r in run.get('samples', [])]
+        if set(found) != wanted or len(found) != len(wanted):
+            return False, {'sample_list_mismatch': [node, split]}
+    return ok, details
+
+
 def cmd_cases(args):
     path = Path(args.report) / 'results.json'
     if not path.exists():
         print(f'missing results.json under {args.report}', file=sys.stderr)
         return 2
     data = json.loads(path.read_text(encoding='utf-8'))
-    rows = datasets.load_rows(args.node, 'all')
+    ok, details = check_recorded_dataset(data)
+    if not ok:
+        print(f'refusing case comparison: {details}', file=sys.stderr)
+        return 2
+    rows = datasets.load_rows(args.node, version=details['version'])
     runs = [run for run in data.get('runs', [])
             if run['node'] == args.node and (not args.candidate or run['candidate'] in args.candidate)]
     if not runs:
@@ -220,7 +249,8 @@ def cmd_cases(args):
 
 def cmd_verify(args):
     ok, problems = report.verify_report(args.path)
-    dataset_ok, details = datasets.verify_manifest()
+    path = Path(args.path) / 'results.json'
+    dataset_ok, details = check_recorded_dataset(load_json(path) if path.exists() else {})
     print(json.dumps({'report_ok': ok, 'problems': problems,
                       'dataset_manifest_ok': dataset_ok, 'dataset': details}, ensure_ascii=False, indent=2))
     return 0 if ok and dataset_ok else 1

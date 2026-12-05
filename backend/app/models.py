@@ -370,6 +370,8 @@ class Upload(Base):
     __tablename__ = 'uploads'
     path: Mapped[str] = mapped_column(String(200), primary_key=True)
     user_id: Mapped[str] = mapped_column(ForeignKey('users.id'))
+    # Only the upload handler knows this time. Legacy/imported rows may lack it.
+    uploaded_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
 
 
 class Feedback(Base):

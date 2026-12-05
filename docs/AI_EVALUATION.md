@@ -1,12 +1,41 @@
 # AI 流水线评测报告
 
+## 当前版本与历史报告的关系
+
+默认评测已切换到 [2026-12-05-v4](../backend/eval/datasets/manifest.json)。141 条题目和 60 件合成候选商品均沿用历史样本 ID。开发分区有 55 条，另一分区有 86 条。两个分区的输入和答案以前都已公开查看，清单和新报告标记为 `regression_only`。命令里的 `sealed_test` 仅为兼容历史调用保留。新版可用于检查代码改动是否影响已有案例。正式选型需要另建未参与调试、经独立标注的测试集。
+
+| 节点 | v4 调整 | 解读时需要注意 |
+|---|---|---|
+| 1.1 商品文本 | 保留 GRE 词汇书、收纳架的具体品类，按明确更正读取最终报价 | 3 条答案发生变化 |
+| 1.2 商品图片 | 保留 15 份图像输入，按可见信息修正发布状态、标题与类别 | 007、009 的发布状态及 001、015 的类别已标记为存在争议，待人工复核。图片均为合成素材 |
+| 1.4 概念学习 | 16 条按 `concept-2` 核对，10 条答案有变化。按族与父族、新别名与所属族计分 | 13 条可归类、3 条无法确定商品族，只有 6 条需要学习新别名。拒绝非法提案由单元测试覆盖 |
+| 2.1 需求解析 | 12 条补正参考答案，区分“左右”和预算上限，保留原文的具体要求与相关引文 | 解析输出和下游召回使用同一套硬条件 |
+| 2.3 候选召回 | 修正 4 条相关商品清单，将结构相同的两道台灯题归到同一分区 | 28 道有正例的题计算 Recall@10，另报 2 道无正例题的空结果正确率及前十条结果的汇总精确率 |
+| 2.4 候选复核 | 旧版 6 个需求各有 5 个候选，6 个需求都出现在两个分区。现按完整需求分为开发 2 组和回归 4 组。5 对商品明确不属于所需品类，改标 `NO_MATCH`，另修正 1 条成色偏好 | 仅 1 条确实缺少必需特征证据，开发分区没有 `UNCERTAIN`。型号不明的耳机、未说明屏幕形状的显示器仍需人工确认排除项判定口径 |
+
+“300 元左右”在两套评测中的含义需要分开理解。这里的 2.1 按远程解析提示将 300 元作为偏好，`max_price` 留空，2.3 使用相同的给定解析。[业务基准](../evals/DATASET.md)中的 `wanted-004` 和 `search-price-09` 检查参考金额，本地 `parse_local` 会把 300 填入 `max_price`，搜索再计算容差。同名字段的语义尚未统一，本次保留业务行为和原基准。后续可分别定义参考价与最高价，并用两条解析路径检索同一批商品来核对结果。
+
+修改的参考答案、输入和理由由 AI 辅助整理，仍待人工逐条复核。分组检查比较共享查询文本与格式规范化后的结构化需求，无法自动发现所有语义相近的改写。下文各节和仓库中 11 月 23 日的四份报告保留当时的测量结果。数据划分和评分口径均已调整，旧成绩不能用于说明 v4 的效果。
+
+在 `backend` 目录激活 Python 环境后，可离线核对当前数据与历史报告。
+
+```shell
+python -m eval.cli dry-run --split all
+python -m eval.cli verify ../reports/eval/2026-11-23-selected-sealed-text-primary
+python -m eval.cli cases --report ../reports/eval/2026-11-23-selected-sealed-text-primary --node 2.4
+```
+
+`dry-run` 检查当前清单、格式和跨分区重复，失败返回非零退出码。`verify` 和 `cases` 根据报告内的版本、文件哈希和题目 ID 核对对应数据。[v3 归档](../backend/eval/datasets/v3/manifest.json) 保留 7 份原始 JSONL 和原始清单，两版共享相同的 15 张图片。v3 视觉文件按当时使用的 CRLF 行尾计算哈希，v4 所有 JSONL 统一按 LF 计算，图片按原始字节计算。
+
+## 2026 年 11 月 23 日的历史记录
+
 本报告回答课程第 8 次汇报第 1 项要求：对每个 AI 模块，综合考虑质量属性与约束，通过细化测试选择模型。所有末尾数字均来自真实模型调用，fixture 结果不作为结论。
 
 ## 1. 预注册规则
 
 在跑基线之前固定以下规则，之后不改：
 
-- 数据集：人工标注集 `2026-11-23-v3`（前 6 个文件沿用 v2 的 SHA；新增 `concepts_1_4.jsonl`，SHA-256 清单见 `backend/eval/datasets/manifest.json`），按 40% `dev` / 60% `sealed_test` 分层划分。
+- 数据集：合成评测集 `2026-11-23-v3`（前 6 个文件沿用 v2 的 SHA；新增 `concepts_1_4.jsonl`，SHA-256 清单见 `backend/eval/datasets/v3/manifest.json`），按 40% `dev` / 60% `sealed_test` 分层划分。
 - 阈值：`backend/eval/thresholds.json`，硬约束在基线前冻结。
 - 流程：先在 `dev` 上迭代提示词与护栏；代码冻结后，`sealed_test` 只跑基线与最终适配各一次。适配后不再根据 sealed 结果调参。
 - 真实运行必须显式 `--real`；缺少凭据的候选记录为 `UNAVAILABLE`，不用均值掩盖。
@@ -23,11 +52,11 @@
 | 2.4 候选精筛 | 30 对（6 需求 × 5 候选） | 12 / 18 | hard_match、exclusion、preference、insufficient |
 | 1.4 概念族学习 | 16 | 6 / 10 | normal、boundary、no_family、alias_conflict、forbidden_alias、invalid_name |
 
-- 标注方式（1.1/1.2/2.1/2.3/2.4）：主标注者 A 全量标注；20% 由第二人独立复核；2.1 的角色/引文与 2.4 的判定为部分双标（以每行 `adjudicator` 非空为准，2.1 为 16/30、2.4 为 12/30），分歧由仲裁者 B 裁定。1.4 是 AI 起草、未经人工确认，见下一条。
+- 标注方式（1.1/1.2/2.1/2.3/2.4）：v3 清单记录主标注者 A、复核比例 20% 和部分双标，部分样本记录仲裁者 B。仓库缺少逐次独立复核记录，仅凭这些字段无法确认实际复核比例。1.4 是 AI 起草、未经人工确认，见下一条。
 - 2.3 复用 2.1 的 30 条查询与 60 条公开测试商品池，按相关/近似/排除分层。
 - 1.2 图片为 ImageGen 生成的私有素材，去除 EXIF、缩小尺寸，不含真实用户上传、手机号或邮箱；许可标注为 `ai-generated, no real user data`。
-- 冻结：`manifest.json` 记录每个文件与图片的 SHA-256、样本数、标注版本与冻结时间 `2026-11-23T02:40:00Z`。sealed 集在基线后未改动；`verify` 每次运行前校验，`mismatches` 为空。
-- 1.4 数据集为本轮新建（`concepts_1_4.jsonl`，16 行），随 `2026-11-23-v3` 冻结。每行 `annotator` 均如实写为 `AI-drafted, pending review`，manifest 的 `files["concepts_1_4.jsonl"].annotators` 也记录为同一值，未声称人工标注。1.4 的真实指标为**临时结果**，待逐行人工确认金标；若确认时有修改，将以 v4 重新冻结并只重跑 1.4。原有 6 个文件的 SHA-256 保持不变。
+- 冻结：`manifest.json` 记录每个文件与图片的 SHA-256、样本数、标注版本与冻结时间 `2026-11-23T12:00:00Z`。sealed 集在基线后未改动；`verify` 每次运行前校验，`mismatches` 为空。
+- 1.4 数据集为本轮新建（`concepts_1_4.jsonl`，16 行），随 `2026-11-23-v3` 冻结。每行 `annotator` 均如实写为 `AI-drafted, pending review`，manifest 的 `files["concepts_1_4.jsonl"].annotators` 也记录为同一值，未声称人工标注。1.4 的真实指标为**临时结果**，仍待逐行人工确认金标。原有 6 个文件的 SHA-256 保持不变。
 
 ## 3. 候选模型与配置
 
@@ -461,7 +490,9 @@ sealed 全量：正确 6 条 `1.4-007, 1.4-009, 1.4-010, 1.4-012, 1.4-013, 1.4-0
 - `1.4-016`（“壶”）金标为 `reject/invalid_name`，模型确实拒绝，但原因是 `invalid_alias`，原因类别不同。它说明拒绝是稳定的，细分原因不稳定。
 - 因此 1.4 的 `accept_accuracy`/`family_f1` 可参考，`alias_f1` 与拒绝原因类别只作诊断；待人工复核金标后再决定是否保留这些分层。
 
-## 10. 复现
+## 10. 历史运行命令
+
+以下记录当时使用的模型、分区和调用参数。当前分支的 `run` 默认读取 v4，重新调用将产生新的报告与费用。下方输出路径已改为独立目录，避免覆盖历史报告。若需核对原始模型输出，请使用本页开头的离线命令。原始运行带有未提交的更改，单靠该次提交号无法完整复现现场。
 
 ```bash
 # 仓库根目录：单元测试
@@ -471,13 +502,13 @@ sealed 全量：正确 6 条 `1.4-007, 1.4-009, 1.4-010, 1.4-012, 1.4-013, 1.4-0
 ../.venv/Scripts/python.exe -m eval.cli check-models --config eval/models.json
 ../.venv/Scripts/python.exe -m eval.cli dry-run --node 1.1,1.2,2.1,2.4,1.4 --split dev
 ../.venv/Scripts/python.exe -m eval.cli run --node 1.1,1.2,2.1,2.4,1.4 --split dev --real \
-  --out ../reports/eval/2026-11-23-model-selection-dev
+  --out ../reports/eval/rerun-model-selection-dev
 ../.venv/Scripts/python.exe -m eval.cli run --node 1.1,2.1 --split sealed_test --candidate text-alt --real \
-  --out ../reports/eval/2026-11-23-selected-sealed-text-alt
+  --out ../reports/eval/rerun-selected-sealed-text-alt
 ../.venv/Scripts/python.exe -m eval.cli run --node 2.4,1.4 --split sealed_test --candidate text-primary --real \
-  --out ../reports/eval/2026-11-23-selected-sealed-text-primary
+  --out ../reports/eval/rerun-selected-sealed-text-primary
 ../.venv/Scripts/python.exe -m eval.cli run --node 1.2 --split sealed_test --candidate vision-primary --real \
-  --out ../reports/eval/2026-11-23-selected-sealed-vision-primary
+  --out ../reports/eval/rerun-selected-sealed-vision-primary
 ../.venv/Scripts/python.exe -m eval.cli cases --report ../reports/eval/2026-11-23-selected-sealed-text-alt --node 1.1
 ../.venv/Scripts/python.exe -m eval.cli verify ../reports/eval/2026-11-23-selected-sealed-text-alt
 ```
@@ -494,7 +525,7 @@ sealed 全量：正确 6 条 `1.4-007, 1.4-009, 1.4-010, 1.4-012, 1.4-013, 1.4-0
 
 本轮为 1.4 新建了同口径评测，但它的金标是 AI 起草、尚未逐行人工确认，因此结论只用于本轮选型参考。
 
-- 数据集：`backend/eval/datasets/concepts_1_4.jsonl`，16 行（dev 6 / sealed 10）。每行给出商品文本（复用 1.1 风格）与该商品自带的 3–5 条目录快照；金标含 `decision`（apply/reject）、`reason`（`learned`/`no_family`/拒绝原因）与 `families`（名称、父类、别名）。分层覆盖 `normal`、`boundary`（一件商品多个族）、`no_family`、`alias_conflict`、`forbidden_alias`、`invalid_name`。
+- 数据集：`backend/eval/datasets/v3/concepts_1_4.jsonl`，16 行（dev 6 / sealed 10）。每行给出商品文本（复用 1.1 风格）与该商品自带的 3–5 条目录快照；金标含 `decision`（apply/reject）、`reason`（`learned`/`no_family`/拒绝原因）与 `families`（名称、父类、别名）。分层覆盖 `normal`、`boundary`（一件商品多个族）、`no_family`、`alias_conflict`、`forbidden_alias`、`invalid_name`。
 - 评测适配器（`backend/eval/adapters.py::run_concept`）：每条样本建独立内存 SQLite，按目录快照播种 `Concept/ConceptAlias`，调用生产 `concept_learning.propose`，再用 `concept_learning.validate` 跑全部护栏；**不调用** `apply_proposal`，因此不写业务库、不刷新全局目录，样本之间互不污染。输出记录 `decision`、`reason`、家族名（把内部 `c-<sha1>` 映射回名称）、别名与校验前的逐字接地率。
 - 指标：`accept_accuracy`（决策是否一致）、`family_f1`（金标家族名 vs 预测家族名）、`alias_f1`（仅对金标给出别名的行计算，避免惩罚合理额外别名）、`evidence_grounded_rate`、`schema_valid_rate`、`p95`。门槛见 `thresholds.json`（`alias_f1≥0.70` 等），在运行前冻结。
 - 真实结果：dev 上三个候选 `accept_accuracy` 0.833–1.000、`family_f1` 0.800–1.000，但 `alias_f1` 0.389/0.556/0.433 全部未达 0.70；sealed 上现模型 `accept_accuracy=0.800`、`family_f1=0.750`、`alias_f1=0.367`。因此按规则保留现模型并报告失败（§8.1、§7.1）。

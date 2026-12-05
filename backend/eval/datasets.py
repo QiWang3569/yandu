@@ -1,7 +1,11 @@
 """Dataset loading, splitting and SHA-256 freezing."""
 import hashlib
 import json
+import math
 import subprocess
+import unicodedata
+from collections import Counter
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
 DATASET_DIR = Path(__file__).resolve().parent / 'datasets'
@@ -18,12 +22,34 @@ NODE_FILES = {
 POOL_FILE = 'items_pool_2_3.jsonl'
 IMAGES_DIR = DATASET_DIR / 'images'
 SPLITS = ('dev', 'sealed_test')
+V3 = '2026-11-23-v3'
+PURPOSE = 'regression_only'
 
 
-def file_sha256(path):
-    digest = hashlib.sha256()
-    digest.update(path.read_bytes())
-    return digest.hexdigest()
+def file_sha256(path, version=None):
+    content = path.read_bytes()
+    if path.suffix == '.jsonl':
+        content = content.replace(b'\r\n', b'\n')
+        if version == V3 and path.name == NODE_FILES['1.2']:
+            # Reconstruct the Windows bytes used by the frozen v3 vision digest.
+            content = content.replace(b'\n', b'\r\n')
+    return hashlib.sha256(content).hexdigest()
+
+
+def manifest_path(version=None):
+    if version == V3:
+        return DATASET_DIR / 'v3' / 'manifest.json'
+    return MANIFEST_PATH
+
+
+def data_path(name, version=None):
+    if version == V3 and name.endswith('.jsonl'):
+        return DATASET_DIR / 'v3' / name
+    return DATASET_DIR / name
+
+
+def manifest_hashes(manifest):
+    return {name: meta['sha256'] for name, meta in manifest['files'].items()}
 
 
 def git_sha():
@@ -43,22 +69,44 @@ def git_dirty():
     return bool(result)
 
 
+def _distinct_fields(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError(f'duplicate field {key!r}')
+        result[key] = value
+    return result
+
+
+def _finite_number(value):
+    result = float(value)
+    if not math.isfinite(result):
+        raise ValueError(f'non-finite number {value}')
+    return result
+
+
 def read_rows(path):
     rows = []
     for number, line in enumerate(path.read_text(encoding='utf-8').splitlines(), 1):
         line = line.strip()
         if not line:
             continue
-        row = json.loads(line)
+        try:
+            row = json.loads(line, object_pairs_hook=_distinct_fields, parse_constant=_finite_number,
+                             parse_float=_finite_number)
+            if not isinstance(row, dict):
+                raise ValueError('expected a JSON object')
+        except ValueError as exc:
+            raise ValueError(f'{path.name}:{number}: {exc}') from exc
         row['_line'] = number
         rows.append(row)
     return rows
 
 
-def load_rows(node, split='all'):
+def load_rows(node, split='all', version=None):
     if node not in NODE_FILES:
         raise KeyError(f'unknown node {node}')
-    rows = read_rows(DATASET_DIR / NODE_FILES[node])
+    rows = read_rows(data_path(NODE_FILES[node], version))
     if split in (None, 'all'):
         return rows
     if split not in SPLITS:
@@ -68,6 +116,50 @@ def load_rows(node, split='all'):
 
 def load_pool():
     return read_rows(DATASET_DIR / POOL_FILE)
+
+
+def normalized_text(value):
+    return ' '.join(unicodedata.normalize('NFKC', value).casefold().split())
+
+
+def intent_key(intent):
+    """Ordering and spelling variants must not split one demand across partitions."""
+    price = intent.get('max_price')
+    groups = tuple(
+        frozenset(normalized_text(term) for term in intent.get(field) or [])
+        for field in ('keywords', 'excluded_keywords', 'preferences')
+    )
+    return (normalized_text(intent.get('category') or ''),
+            normalized_text(intent.get('campus') or '不限校区'),
+            normalized_text(intent.get('condition_grade') or ''),
+            Decimal(str(price)) if price is not None else None, *groups)
+
+
+def partition_errors(rows):
+    """Compare complete files before filtering a split, including shared queries in 2.1/2.3."""
+    groups = {}
+    errors = []
+    for row in rows:
+        data = row.get('input', {})
+        node = row.get('node')
+        keys = []
+        try:
+            if node in ('2.1', '2.3'):
+                keys.append(('query', normalized_text(data['query'])))
+            if node == '2.1':
+                keys.append(('intent', intent_key(row['gold'])))
+            if node == '2.3':
+                keys.append(('intent', intent_key(row['parsed'])))
+            if node == '2.4':
+                keys.append(('intent', intent_key(data['intent'])))
+        except (KeyError, TypeError, AttributeError, InvalidOperation) as exc:
+            errors.append(f"{row.get('id')} invalid grouping fields: {exc}")
+            continue
+        for key in keys:
+            first = groups.setdefault(key, row)
+            if row['split'] != first['split']:
+                errors.append(f"{key[0]} crosses splits: {first['id']} / {row['id']}")
+    return errors
 
 
 def validate_rows(node, rows):
@@ -82,9 +174,18 @@ def validate_rows(node, rows):
             errors.append(f'{node}:{row.get("id")} node mismatch {row.get("node")}')
         if row.get('split') not in SPLITS:
             errors.append(f'{node}:{row.get("id")} bad split {row.get("split")}')
+        if not isinstance(row.get('id'), str) or not row['id'].strip():
+            errors.append(f'{node} missing or invalid id')
+            continue
+        if not isinstance(row.get('input'), dict) or not isinstance(row.get('gold'), dict):
+            errors.append(f'{node}:{row["id"]} input and gold must be objects')
+            continue
         if row.get('id') in seen:
             errors.append(f'{node}:{row.get("id")} duplicate id')
         seen.add(row.get('id'))
+        if node == '1.4':
+            from .concept_rubric import validate_reference
+            errors.extend(validate_reference(row))
         if node == '1.2':
             for image in row.get('input', {}).get('images', []):
                 name = image.get('file')
@@ -93,43 +194,121 @@ def validate_rows(node, rows):
     return errors
 
 
+def dataset_errors(rows_by_file):
+    from . import concept_rubric, vision_rubric
+
+    errors = []
+    samples = []
+    for node, name in NODE_FILES.items():
+        rows = rows_by_file[name]
+        if not rows:
+            errors.append(f'{name} has no samples')
+        errors.extend(validate_rows(node, rows))
+        samples.extend(rows)
+    if errors:
+        return errors
+    errors.extend(partition_errors(samples))
+    rubrics = {'1.4': concept_rubric.VERSION, '2.1': 'intent-2', '2.3': 'recall-2'}
+    for node, version in rubrics.items():
+        for row in rows_by_file[NODE_FILES[node]]:
+            if row.get('rubric') != version:
+                errors.append(f"{row['id']} requires rubric {version}")
+    for row in rows_by_file[NODE_FILES['1.2']]:
+        errors.extend(vision_rubric.validate_reference(row))
+    for row in samples:
+        if 'pending review' in str(row.get('annotator')) and row.get('adjudicator'):
+            errors.append(f"{row['id']} pending review but has an adjudicator")
+        if str(row.get('annotator')).startswith('AI-'):
+            if not isinstance(row.get('rationale'), str) or not row['rationale'].strip():
+                errors.append(f"{row['id']} missing rationale")
+    pool = rows_by_file[POOL_FILE]
+    ids = {item.get('id') for item in pool}
+    if not ids or len(ids) != len(pool) or any(not isinstance(key, str) or not key.strip() for key in ids):
+        errors.append(f'{POOL_FILE} has missing or duplicate ids')
+    for row in rows_by_file[NODE_FILES['2.3']]:
+        relevant = row['gold'].get('relevant')
+        if (not isinstance(relevant, list) or any(not isinstance(key, str) or key not in ids for key in relevant)
+                or len(set(relevant)) != len(relevant)):
+            errors.append(f"{row['id']} invalid relevant ids")
+    for row in rows_by_file[NODE_FILES['2.4']]:
+        gold = row['gold']
+        if (gold.get('verdict') not in ('MATCH', 'UNCERTAIN', 'NO_MATCH')
+                or not isinstance(gold.get('preference_missing'), bool)
+                or (gold.get('preference_missing') and gold['verdict'] != 'MATCH')):
+            errors.append(f"{row['id']} inconsistent review gold")
+    return errors
+
+
 def build_manifest(version, frozen_at, annotator):
+    if version == V3:
+        raise ValueError(f'{version} is archived')
     files = {}
+    rows_by_file = {}
+    samples = []
     for name in (*NODE_FILES.values(), POOL_FILE):
         path = DATASET_DIR / name
         if not path.exists():
             raise FileNotFoundError(path)
-        rows = read_rows(path)
+        rows = rows_by_file[name] = read_rows(path)
         annotators = sorted({row.get('annotator') for row in rows if row.get('annotator')})
         files[name] = {'sha256': file_sha256(path), 'rows': len(rows), 'annotators': annotators}
+        if name != POOL_FILE:
+            files[name]['splits'] = dict(Counter(row.get('split') for row in rows))
+            samples.extend(rows)
+    problems = dataset_errors(rows_by_file)
+    if problems:
+        raise ValueError('; '.join(problems))
     for path in sorted(IMAGES_DIR.glob('*.jpg')):
         files[f'images/{path.name}'] = {'sha256': file_sha256(path), 'bytes': path.stat().st_size}
     return {
-        'schema': 1,
+        'schema': 2,
         'version': version,
         'frozen_at': frozen_at,
         'git_sha_at_freeze': git_sha(),
-        'primary_annotator': annotator,
-        'reviewed_fraction': 0.2,
-        'double_annotated': ['2.1 roles/quotes', '2.4 verdicts'],
-        'splits': {'dev': 0.4, 'sealed_test': 0.6},
+        'frozen_by': annotator,
+        'purpose': PURPOSE,
+        'source_version': V3,
+        'hash_format': 'sha256; LF for JSONL, raw bytes for images',
+        'splits': dict(Counter(row.get('split') for row in samples)),
         'files': files,
     }
 
 
-def verify_manifest():
+def verify_manifest(version=None, report_hashes=None):
     """Return (ok, details). Any mismatch invalidates a real run."""
-    if not MANIFEST_PATH.exists():
+    path = manifest_path(version)
+    if not path.exists():
         return False, {'manifest': 'missing'}
-    manifest = json.loads(MANIFEST_PATH.read_text(encoding='utf-8'))
-    details = {'version': manifest.get('version'), 'mismatches': [], 'missing': []}
+    manifest = json.loads(path.read_text(encoding='utf-8'))
+    if version is not None and version != manifest.get('version'):
+        return False, {'unknown_version': version}
+    names = set(NODE_FILES.values()) | {POOL_FILE}
+    if version == V3:
+        # v3 shares its original JPEGs with the active version. Ignore later additions.
+        names.update(f'images/1.2-{n:03}.jpg' for n in range(1, 16))
+    else:
+        names.update(f'images/{image.name}' for image in IMAGES_DIR.glob('*.jpg'))
+    if names != set(manifest.get('files', {})):
+        return False, {'file_list_difference': sorted(names ^ set(manifest.get('files', {})))}
+    if report_hashes is not None and report_hashes != manifest_hashes(manifest):
+        return False, {'report_hash_mismatch': version}
+    details = {'version': manifest.get('version'), 'purpose': manifest.get('purpose', 'historical'),
+               'mismatches': [], 'missing': []}
     for name, expected in manifest.get('files', {}).items():
-        path = DATASET_DIR / name
+        path = data_path(name, version)
         if not path.exists():
             details['missing'].append(name)
             continue
-        actual = file_sha256(path)
+        actual = file_sha256(path, version)
         if actual != expected['sha256']:
             details['mismatches'].append({'file': name, 'expected': expected['sha256'], 'actual': actual})
-    ok = not details['mismatches'] and not details['missing']
-    return ok, details
+    if details['mismatches'] or details['missing']:
+        return False, details
+    if version != V3:
+        rows_by_file = {name: read_rows(DATASET_DIR / name) for name in (*NODE_FILES.values(), POOL_FILE)}
+        problems = dataset_errors(rows_by_file)
+        if manifest.get('purpose') != PURPOSE:
+            problems.append('missing regression-only purpose')
+        if problems:
+            return False, {**details, 'dataset_errors': problems}
+    return True, details

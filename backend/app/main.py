@@ -18,7 +18,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from PIL import Image, UnidentifiedImageError
-from sqlalchemy import and_, case, create_engine, delete, distinct, event, exists, func, or_, select, update
+from sqlalchemy import and_, case, create_engine, delete, distinct, event, func, or_, select, update
 from sqlalchemy.orm import Session, sessionmaker
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from prometheus_fastapi_instrumentator import Instrumentator
@@ -39,7 +39,7 @@ from .telemetry import experiment_variant
 from .schemas import AnnouncementReadRequest
 from .chat_email import ChatEmailRunner
 from . import concepts
-from .concept_learning import ConceptRunner
+from .concept_learning import ConceptRunner, learning_input
 from .database import prepare_database, retire_demo_data
 from .email_auth import code_digest, new_code, normalize_pku_email, send_verification_email
 from .matching import MatchingRunner, intent_data
@@ -49,7 +49,7 @@ from .search import execute_smart_search, keyword_filters
 from .recall_telemetry import record_selection
 from .retention import prune_chat
 from .needs import apply_wanted, backfill_wanted, sync_wanted, wanted_query
-from .models import ActionLog, Announcement, AnnouncementRead, ChatAttachment, ChatMessage, ChatReport, Conversation, EmailChallenge, Favorite, Feedback, Intent, Item, ItemConcept, ItemDraft, LoginSession, MatchJob, Notification, PageDwellLog, PasswordAttempt, Report, SaleFeedback, Upload, User, UserBlock, VisitorEvent, Wanted, now, uid
+from .models import ActionLog, Announcement, AnnouncementRead, ChatAttachment, ChatMessage, ChatReport, Conversation, EmailChallenge, Favorite, Feedback, Intent, Item, ItemDraft, LoginSession, MatchJob, Notification, PageDwellLog, PasswordAttempt, Report, SaleFeedback, Upload, User, UserBlock, VisitorEvent, Wanted, now, uid
 from .password_auth import DUMMY_HASH, hash_password, new_password_error, verify_password
 from .schemas import CAMPUSES, CATEGORIES, CONDITIONS, AnnouncementCreate, AnnouncementUpdate, ChatMessageCreate, ChatReportCreate, ChatReviewAction, DealAction, DemoLogin, DwellReport, EmailCodeRequest, EmailCodeVerify, IntentChange, IntentComplete, IntentCreate, ItemCreate, ItemDraftImport, ItemDraftUpdate, ItemParseRequest, ItemUpdate, PasswordLogin, PasswordSet, ProfileUpdate, QueryIn, ReportCreate, ReviewAction, SmartSearchIn, StatusChange, WantedCreate, WantedParseRequest, WantedUpdate
 from .services import (assess_report, embed, log, model_name, normalized_contains, parse_intent,
@@ -216,15 +216,8 @@ def create_app(settings: Settings | None = None):
                 seed(db)
         else:
             retire_demo_data(factory)
-        # Seed fixtures are reproducible samples; only real pre-existing listings
-        # are worth spending model calls to learn on startup.
-        if settings.ai_mode == 'remote' and settings.deepseek_key and not settings.demo_mode:
-            with factory() as db:
-                unlinked = select(Item.id).where(~exists(
-                    select(ItemConcept.item_id).where(ItemConcept.item_id == Item.id)))
-                for item_id in db.scalars(unlinked):
-                    concept_runner.enqueue(db, item_id)
-                db.commit()
+        with factory.begin() as db:
+            concept_runner.backfill(db)
         await asyncio.to_thread(prune_chat, factory, mutation_lock, settings.chat_retention_days)
         async def retention_loop():
             while True:
@@ -1088,7 +1081,7 @@ def create_app(settings: Settings | None = None):
         except (UnidentifiedImageError, OSError, ValueError, Image.DecompressionBombError, Image.DecompressionBombWarning):
             raise HTTPException(422, '请上传有效的 JPG、PNG 或 WebP 图片（不超过 2000 万像素）')
         path = prefix + name
-        db.add(Upload(path=path, user_id=user.id))
+        db.add(Upload(path=path, user_id=user.id, uploaded_at=now()))
         if commit:
             db.commit()
         else:
@@ -1257,15 +1250,22 @@ def create_app(settings: Settings | None = None):
                         raise HTTPException(422, '只能使用自己上传的商品图片')
             if 'price' in values:
                 item.price_cents = int(values.pop('price') * 100)
+            previous = learning_input(item)
             for key, value in values.items():
                 setattr(item, key, value)
             item.embedding = embed(item.title + ' ' + item.description + ' ' + ' '.join(item.tags), settings)
             item.embedding_model = model_name(settings)
+            learn = False
+            if learning_input(item) != previous:
+                concepts.link_item(db, item)
+                learn = concept_runner.enqueue(db, item.id, changed=True)
             jobs = matching.enqueue_item(db, item) if item.status == 'ACTIVE' else []
             log(db, user, 'item.edit', item.id)
             db.commit()
         for job_id in jobs:
             matching.run_or_wake(job_id)
+        if learn:
+            concept_runner.run_or_wake()
         return item_out(item, db, user)
 
     @app.patch('/api/v1/items/{item_id}/status')

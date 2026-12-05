@@ -7,6 +7,7 @@ import httpx
 from pydantic import Field
 
 from .config import Settings
+from .negation import without_negated_term
 from .observability import collect_provider_usage, model_operation
 from .schemas import StrictModel
 
@@ -25,6 +26,21 @@ def notify(observer, data):
 
 class ModelUnavailable(Exception):
     """A deliberately sanitized error; never include provider bodies or credentials."""
+
+    def __init__(self, message='model_unavailable', *, code='model_unavailable'):
+        super().__init__(message)
+        self.code = code
+
+
+def _provider_error_code(error):
+    if isinstance(error, httpx.TimeoutException):
+        return 'provider_timeout'
+    if isinstance(error, httpx.HTTPStatusError):
+        status = error.response.status_code
+        return f'provider_http_{status}' if type(status) is int and 100 <= status <= 599 else 'provider_http_error'
+    if isinstance(error, httpx.HTTPError):
+        return 'provider_transport_error'
+    return 'invalid_model_response'
 
 
 class Evidence(StrictModel):
@@ -53,7 +69,7 @@ class Assessment(StrictModel):
             raise ValueError('A preference cannot reject a candidate')
         if result.verdict == 'MATCH':
             # Absence of an excluded term is normal; only required items need positive evidence.
-            if any(term and term in ' '.join(source) for term in excluded):
+            if any(term and term in without_negated_term(field, term) for term in excluded for field in source):
                 raise ValueError('Excluded term present in a MATCH')
             missing = set(keywords) - {e.criterion for e in result.evidence}
             if missing:
@@ -90,10 +106,10 @@ def chat_json(system: str, payload, settings: Settings, max_tokens=2500, observe
             if not isinstance(result, dict):
                 raise ValueError('Expected JSON object')
             return result
-    except (httpx.HTTPError, ValueError, KeyError, IndexError, TypeError, AttributeError):
+    except (httpx.HTTPError, ValueError, KeyError, IndexError, TypeError, AttributeError) as error:
         notify(observer, {'node': 'chat', 'model': settings.deepseek_model, 'error': 'model_unavailable',
                           'elapsed_ms': (time.monotonic() - started) * 1000})
-        raise ModelUnavailable('model_unavailable') from None
+        raise ModelUnavailable('model_unavailable', code=_provider_error_code(error)) from None
 
 
 def review_candidates(intent: dict, items: list[dict], settings: Settings, *,
@@ -140,4 +156,4 @@ def review_candidates(intent: dict, items: list[dict], settings: Settings, *,
                 raise ValueError('Missing candidate')
             return results
         except (ValueError, KeyError, TypeError):
-            raise ModelUnavailable('invalid_assessment') from None
+            raise ModelUnavailable('invalid_assessment', code='invalid_assessment') from None

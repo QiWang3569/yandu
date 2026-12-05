@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session
 
 from . import concepts
 from .buyer_agent import ModelUnavailable, chat_json
+from .negation import EXCLUSION_NEGATION_PREFIX, without_negated_term
 from .config import Settings
 from .observability import MODEL_FALLBACKS, collect_provider_usage, model_operation
 from .models import ActionLog, Announcement, Intent, Item, User, Wanted, now
@@ -59,7 +60,6 @@ LEGACY_CATEGORY_WORDS = [
 
 AROUND_PRICE_PATTERN = r'左右|上下|大约|大概|约|近|差不多'
 NEGATION_PREFIX = r'(?:不是|并非|不属于|不支持|不具备|不含|没有|非|无|不)'
-EXCLUSION_NEGATION_PREFIX = r'(?:不是|并非|不属于|不含|没有|非|无)'
 
 
 def _legacy_normalize(text):
@@ -153,8 +153,7 @@ def term_matches(
         return False
     haystack = normalize(item_text(text))
     if ignore_negated:
-        tokens = r'\s+'.join(re.escape(part) for part in needle.split())
-        haystack = re.sub(negation_prefix + r'\s*' + tokens, '', haystack)
+        haystack = without_negated_term(haystack, needle, negation_prefix)
     return needle in haystack
 
 

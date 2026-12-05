@@ -13,6 +13,7 @@ from app.buyer_agent import ModelUnavailable, review_candidates
 from app.config import Settings
 from app.main import create_app
 from app.models import Base, Intent, Item, MatchJob, Notification, now
+from app.recall_telemetry import RecallRound
 from app.schemas import ParsedIntent
 from app.services import parse_local, seed
 from conftest import intent, login, publish
@@ -259,6 +260,61 @@ def test_exclusion_present_in_text_cannot_be_match(tmp_path, monkeypatch):
     with pytest.raises(ModelUnavailable):
         review_candidates({'keywords': ['鼠标'], 'excluded_keywords': ['游戏鼠标'], 'preferences': []},
                           [item], remote_settings(tmp_path))
+
+
+@pytest.mark.parametrize('description', ['不是游戏鼠标', '办公款，非 游戏鼠标'])
+def test_explicitly_negated_exclusion_keeps_review_batch_valid(tmp_path, monkeypatch, description):
+    items = [
+        {'id': 'one', 'title': '办公鼠标', 'description': description, 'tags': ['鼠标']},
+        {'id': 'two', 'title': '无线鼠标', 'description': '无线鼠标，功能正常', 'tags': []},
+    ]
+    spec = {'keywords': ['鼠标'], 'excluded_keywords': ['游戏鼠标'], 'preferences': []}
+    data = sample_review({'items': items, 'intent': spec})
+    data['assessments'][0]['evidence'] = [{'criterion': '鼠标', 'quote': '办公鼠标'}]
+    fake_provider(monkeypatch, lambda request: json_reply(data))
+    settings = remote_settings(tmp_path)
+    assert [v.verdict for v in review_candidates(spec, items, settings)] == ['MATCH', 'MATCH']
+    # A positive mention in another field still contradicts the exclusion.
+    items[0]['tags'].append('游戏鼠标')
+    with pytest.raises(ModelUnavailable):
+        review_candidates(spec, items, settings)
+
+
+@pytest.mark.parametrize('kind,code', [
+    ('rate_limit', 'provider_http_429'),
+    ('timeout', 'provider_timeout'),
+    ('connection', 'provider_transport_error'),
+    ('malformed', 'invalid_model_response'),
+    ('bad_assessment', 'invalid_assessment'),
+])
+def test_failed_review_keeps_safe_reason_and_round_id(tmp_path, monkeypatch, caplog, kind, code):
+    private = 'private provider response'
+
+    def handler(request):
+        if kind == 'rate_limit':
+            return httpx.Response(429, text=private)
+        if kind == 'timeout':
+            raise httpx.ReadTimeout(private)
+        if kind == 'connection':
+            raise httpx.ConnectError(private)
+        if kind == 'malformed':
+            return httpx.Response(200, text=private)
+        return json_reply({'assessments': [{'item_id': private}]})
+
+    fake_provider(monkeypatch, handler)
+    app = create_app(remote_settings(tmp_path, match_attempts=1))
+    with TestClient(app) as client:
+        login(client)
+        response = client.post('/api/v1/intents/', json={'raw_query': '找鼠标', 'parsed': {'keywords': ['鼠标']}})
+        assert response.status_code == 201
+        await_jobs(app, 'FAILED')
+        with app.state.session_factory() as db:
+            batch = db.scalars(select(RecallRound)).one()
+            assert batch.review_status == 'failed'
+            assert db.get(MatchJob, batch.job_id).error_code == code
+            assert f'round_id={batch.id} code={code}' in caplog.text
+        assert client.get('/api/v1/notifications/').json() == []
+        assert private not in caplog.text and 'test-credential' not in caplog.text
 
 
 def test_failed_jobs_remain_saved_can_retry_and_are_owner_scoped(tmp_path, monkeypatch):

@@ -7,12 +7,13 @@ happens per query.
 """
 import re
 import threading
+from collections import defaultdict
 from dataclasses import dataclass
 
-from sqlalchemy import delete, select
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from .models import Concept, ConceptAlias, Item, ItemConcept
+from .models import Concept, ConceptAlias, ConceptProposal, Item, ItemConcept
 
 
 def _key(value):
@@ -171,28 +172,69 @@ def canonicalize(text):
     return catalog.pattern.sub(replace, (text or '').lower())
 
 
-def link_item(db: Session, item):
-    """Apply the currently known aliases to one item; no model call."""
-    catalog = current()
-    concept_ids = list(dict.fromkeys(catalog.matches(' '.join(
-        [item.title or '', item.description or '', *(item.tags or [])]))))
-    db.execute(delete(ItemConcept).where(ItemConcept.item_id == item.id, ItemConcept.source == 'model'))
-    for concept_id in concept_ids:
-        db.add(ItemConcept(item_id=item.id, concept_id=concept_id, source='model'))
+def _sources(item):
+    return [item.title or '', item.description or '', *(item.tags or [])]
+
+
+def _legacy_assignments(db, item, catalog):
+    """Old 'model' links mixed assignments and literal hits. Check the last accepted audit."""
+    payload = db.scalar(select(ConceptProposal.payload).where(
+        ConceptProposal.item_id == item.id, ConceptProposal.status == 'APPLIED'
+    ).order_by(ConceptProposal.created_at.desc(), ConceptProposal.id.desc()).limit(1))
+    entries = payload.get('assignments') if isinstance(payload, dict) else None
+    if not isinstance(entries, list):
+        return set()
+    by_name = {_key(row['name']): cid for cid, row in catalog.concepts.items()}
+    confirmed = set()
+    for entry in entries:
+        if not isinstance(entry, dict):
+            continue
+        evidence = entry.get('evidence')
+        if not isinstance(evidence, str) or not evidence.strip():
+            continue
+        if any(evidence in source for source in _sources(item)):
+            cid = entry.get('concept_id') or by_name.get(_key(str(entry.get('name') or '')))
+            if isinstance(cid, str) and cid in catalog.concepts:
+                confirmed.add(cid)
+    return confirmed
+
+
+def _sync_links(db, catalog, item, rows, assignments):
+    desired = {cid: 'catalog' for source in _sources(item) for cid in catalog.matches(source)}
+    if assignments is None:
+        # A catalog rebuild must preserve each item's own model judgment.
+        legacy = _legacy_assignments(db, item, catalog) if any(row.source == 'model' for row in rows) else set()
+        assignments = [row.concept_id for row in rows if row.source == 'assignment'
+                       or (row.source == 'model' and row.concept_id in legacy)]
+    desired.update({cid: 'assignment' for cid in assignments})
+    for row in rows:
+        source = desired.pop(row.concept_id, None)
+        if row.source not in {'assignment', 'catalog', 'model'}:
+            continue
+        if source is None:
+            db.delete(row)
+        elif row.source != source:
+            row.source = source
+    for cid, source in desired.items():
+        db.add(ItemConcept(item_id=item.id, concept_id=cid, source=source))
+
+
+def link_item(db: Session, item, *, catalog=None, assignments=()):
+    """Replace this item's automatic links after publication, edit or new judgment."""
+    rows = db.scalars(select(ItemConcept).where(ItemConcept.item_id == item.id)).all()
+    _sync_links(db, catalog or current(), item, rows, assignments)
     db.flush()
 
 
-def relink_items(db: Session):
-    """Re-apply the catalog to every item after a learning update."""
-    if not current().concepts:
+def relink_items(db: Session, *, catalog=None, replacements=None):
+    """Rebuild literal matches, replacing direct assignments only for specified items."""
+    catalog = catalog or current()
+    if not catalog.concepts:
         return
-    items = db.scalars(select(Item)).all()
-    db.execute(delete(ItemConcept).where(ItemConcept.source == 'model'))
-    catalog = current()
-    for item in items:
-        for concept_id in dict.fromkeys(catalog.matches(' '.join(
-                [item.title or '', item.description or '', *(item.tags or [])]))):
-            db.add(ItemConcept(item_id=item.id, concept_id=concept_id, source='model'))
+    replacements = replacements or {}
+    links = defaultdict(list)
+    for row in db.scalars(select(ItemConcept)):
+        links[row.item_id].append(row)
+    for item in db.scalars(select(Item)):
+        _sync_links(db, catalog, item, links[item.id], replacements.get(item.id))
     db.flush()
-
-

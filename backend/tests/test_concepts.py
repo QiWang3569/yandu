@@ -11,7 +11,7 @@ from app.main import term_matches
 from app.matching import local_review
 from app.models import Concept, ConceptAlias, ConceptJob, ConceptProposal, Item, ItemConcept, now
 from app.services import normalize
-from conftest import login, publish
+from conftest import login, login_member, publish
 
 DIGITAL = '数码与影音'
 
@@ -115,6 +115,41 @@ def test_non_object_payload_is_rejected_as_invalid_schema(client, app):
     with app.state.session_factory() as db:
         audit = db.scalar(select(ConceptProposal))
         assert (audit.status, audit.reason) == ('REJECTED', 'invalid_schema')
+
+
+@pytest.mark.parametrize('payload,reason', [
+    ({}, 'invalid_schema'),
+    ({'assignments': [laptop_assignment(evidence='M1 苹果')]}, 'fabricated_evidence'),
+    ({'assignments': [laptop_assignment(evidence='macbook')]}, 'fabricated_evidence'),
+    ({'assignments': [laptop_assignment(aliases=['M1 苹果'])]}, 'ungrounded_alias'),
+    ({'assignments': [laptop_assignment(aliases=['笔记本 全新'])]}, 'ungrounded_alias'),
+    ({'assignments': [laptop_assignment(aliases=['全新'])]}, 'forbidden_alias'),
+    ({'assignments': [laptop_assignment(name='壶')]}, 'invalid_name'),
+    ({'assignments': [laptop_assignment(name='全新')]}, 'forbidden_name'),
+    ({'assignments': [laptop_assignment(parent='九成新')]}, 'forbidden_parent'),
+    ({'assignments': [laptop_assignment(parent_definition=None)]}, 'invalid_definition'),
+    ({'assignments': [laptop_assignment(parent='MacBook')]}, 'alias_conflict'),
+])
+def test_concept_rejects_invalid_proposal_without_learning(app, client, payload, reason):
+    login(client, 'seller')
+    item = publish(client, title='MacBook Air M1', description='苹果笔记本，13 寸',
+                   category=DIGITAL, price=3200, tags=['笔记本', '全新']).json()
+    with app.state.session_factory() as db:
+        with pytest.raises(Rejected) as error:
+            apply_proposal(db, db.get(Item, item['id']), payload, 'test-model')
+        assert error.value.reason == reason
+        assert db.scalar(select(ConceptProposal)).reason == reason
+        assert db.scalar(select(Concept)) is None
+        assert db.scalar(select(ConceptAlias)) is None
+
+
+@pytest.mark.parametrize('reverse', [True, False])
+def test_new_name_conflicts_with_same_proposal_alias_in_either_order(app, client, reverse):
+    item = Item(title='MacBook Air M1', description='苹果笔记本，13 寸', tags=[])
+    assignments = [laptop_assignment(), laptop_assignment(name='MacBook', aliases=[])]
+    with app.state.session_factory() as db:
+        with pytest.raises(Rejected, match='alias_conflict'):
+            concept_learning.validate(db, item, {'assignments': assignments[::-1] if reverse else assignments})
 
 
 def test_alias_outside_item_text_is_rejected(client, app):
@@ -261,7 +296,7 @@ def test_query_time_never_calls_the_model(client, app, monkeypatch):
 
 
 def test_enqueue_only_in_remote_mode(client, app):
-    login(client, 'seller')
+    login_member(client)
     item = publish(client, title='MacBook Air M1', description='苹果笔记本，13 寸',
                    category=DIGITAL, price=3200, tags=['笔记本']).json()
     with app.state.session_factory() as db:
@@ -279,7 +314,7 @@ def test_enqueue_only_in_remote_mode(client, app):
 
 
 def test_runner_applies_stubbed_proposal(client, app, monkeypatch):
-    login(client, 'seller')
+    login_member(client)
     item = publish(client, title='MacBook Air M1', description='苹果笔记本，13 寸',
                    category=DIGITAL, price=3200, tags=['笔记本']).json()
     runner = ConceptRunner(app.state.session_factory, remote_settings(app), app.state.mutation_lock)
@@ -298,7 +333,7 @@ def test_runner_applies_stubbed_proposal(client, app, monkeypatch):
 
 
 def test_learning_failure_keeps_item_published_and_retries(client, app, monkeypatch):
-    login(client, 'seller')
+    login_member(client)
     item = publish(client, title='MacBook Air M1', description='苹果笔记本，13 寸',
                    category=DIGITAL, price=3200, tags=['笔记本']).json()
     runner = ConceptRunner(app.state.session_factory, remote_settings(app), app.state.mutation_lock)
@@ -337,3 +372,60 @@ def test_legacy_table_is_used_only_for_local_mode(client, app):
     with app.state.session_factory() as db:
         concepts.configure(Catalog.load(db), legacy=False)
     assert '电脑' not in normalize('MacBook Air')
+
+@pytest.mark.parametrize('legacy', [False, True])
+def test_nonliteral_assignment_survives_reindex_and_other_learning(client, app, legacy):
+    login(client, 'seller')
+    first = publish(client, title='X1 Carbon', description='功能完好可面交', category=DIGITAL, tags=[]).json()
+    second = publish(client, title='无线鼠标', description='功能完好可面交', category=DIGITAL, tags=[]).json()
+    laptop_id, = learn(app, first['id'], [laptop_assignment(evidence='X1 Carbon', aliases=[])]).links
+    key = first['id'], laptop_id
+    with app.state.session_factory() as db:
+        row = db.get(ItemConcept, key)
+        stamp = row.created_at
+        if legacy:
+            row.source = 'model'
+            db.commit()
+        # Same reindex as on application startup.
+        concepts.configure(Catalog.load(db), legacy=False)
+        concepts.relink_items(db)
+        db.commit()
+    learn(app, second['id'], [{'name': '鼠标', 'definition': '电脑指针输入设备', 'evidence': '无线鼠标'}])
+    with app.state.session_factory() as db:
+        row = db.get(ItemConcept, key)
+        assert row and row.created_at == stamp and row.source == 'assignment'
+    assert 'X1 Carbon' in titles(client.get('/api/v1/items/', params={'q': '笔记本'}))
+    learn(app, first['id'], [])
+    with app.state.session_factory() as db:
+        assert db.get(ItemConcept, key) is None
+
+
+def test_reindex_replaces_legacy_literal_links_preserves_manual_links(client, app):
+    login(client, 'seller')
+    item = publish(client, title='无线鼠标垫', description='功能完好可面交', category=DIGITAL, tags=[]).json()
+    with app.state.session_factory() as db:
+        db.add_all([Concept(id='mouse', name='鼠标'), Concept(id='pad', name='鼠标垫')])
+        db.flush()
+        db.add_all([ItemConcept(item_id=item['id'], concept_id='mouse', source='model'),
+                    ItemConcept(item_id=item['id'], concept_id='pad', source='manual')])
+        concepts.configure(Catalog.load(db), legacy=False)
+        concepts.relink_items(db)
+        db.commit()
+        assert db.get(ItemConcept, (item['id'], 'mouse')) is None
+        assert db.get(ItemConcept, (item['id'], 'pad')).source == 'manual'
+
+
+def test_failed_link_update_rolls_back_catalog_and_audit(client, app, monkeypatch):
+    login(client, 'seller')
+    item = publish(client, title='X1 Carbon', description='功能完好可面交', category=DIGITAL, tags=[]).json()
+
+    def fail(*args, **kwargs):
+        raise RuntimeError('simulated write failure')
+
+    monkeypatch.setattr(concepts, 'relink_items', fail)
+    with pytest.raises(RuntimeError, match='simulated write failure'):
+        learn(app, item['id'], [laptop_assignment(evidence='X1 Carbon', aliases=['X1 Carbon'])])
+    with app.state.session_factory() as db:
+        for table in (Concept, ConceptAlias, ItemConcept, ConceptProposal):
+            assert db.scalar(select(func.count()).select_from(table)) == 0
+    assert not concepts.current().concepts

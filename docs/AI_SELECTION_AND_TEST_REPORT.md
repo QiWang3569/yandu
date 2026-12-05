@@ -1,8 +1,10 @@
 # AI 模块选型与测试报告
 
+此处的选型与样例结论属于 2026 年 11 月 23 日的 v3。v3 的候选复核题在两个分区重复使用了相同需求，部分参考答案也已修正。当前 v4 只用于回归检查，无法由下文成绩推断新版的准确率。改动和离线核对方法见 [AI 流水线评测报告](AI_EVALUATION.md)。
+
 本文件汇总第 8 次汇报的两项交付：① 5 个 AI 模块的候选模型选型指标与具体通过/不通过样例；② 各子模块单元测试的每模块 5 正确 + 5 错误样例（共 50 条）与全量结果。逐节点细节见 [AI_EVALUATION.md](AI_EVALUATION.md) 与 [AI_TEST_CASES.md](AI_TEST_CASES.md)。
 
-- 数据集：`backend/eval/datasets/manifest.json` 冻结版本 `2026-11-23-v3`；1.1=20、1.2=15、2.1=30、2.4=30、1.4=16 条，`dev`/`sealed_test` 分离。
+- 数据集：`backend/eval/datasets/v3/manifest.json` 冻结版本 `2026-11-23-v3`；1.1=20、1.2=15、2.1=30、2.4=30、1.4=16 条，`dev`/`sealed_test` 分离。
 - 代码快照：git `d5b5bb6`（工作区有未提交改动，`git_dirty=true`）；提示词 `item-2 / vision-publish-3 / intent-3 / review-1 / concept-1`。
 - 真实调用：`eval.cli run --real`；三份 sealed 报告 `verify` 均为 `report_ok=true`、`dataset_verified=true`、`fixture=false`。
 - 选型规则在真实调用前预注册（[AI_EVALUATION.md §3.1](AI_EVALUATION.md)）：可用性硬过滤 → 逐节点硬门禁 → 主指标最高 → p95/token 决胜 → 无候选通过则保留现模型。`dev` 只用于选型，`sealed_test` 只给胜者各跑一次，不回头调参。
@@ -348,7 +350,9 @@ sealed 暴露的选型风险如实保留：vision-primary 在 dev 上 `unsupport
 - 生产仍由一个文本模型服务 1.1/2.1/2.4/1.4；各节点胜者不同时只给建议，本轮不改部署。
 - `price_per_1k_*` 未配置，不给出货币成本。
 
-## 8. 复现
+## 8. 历史运行命令
+
+当前 `run` 读取 v4，重跑时请使用新的输出目录。已有报告可通过 `verify` 和 `cases` 按各自版本核对。
 
 ```bash
 # 仓库根目录

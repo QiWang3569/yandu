@@ -1,60 +1,86 @@
 {
-  "schema": 1,
-  "version": "2026-11-23-v3",
-  "frozen_at": "2026-11-23T12:00:00Z",
-  "git_sha_at_freeze": "d5b5bb65ebafc5abddaedc4d7d4190986d40b69b",
-  "primary_annotator": "A",
-  "reviewed_fraction": 0.2,
-  "double_annotated": [
-    "2.1 roles/quotes",
-    "2.4 verdicts"
-  ],
+  "schema": 2,
+  "version": "2026-12-05-v4",
+  "frozen_at": "2026-12-05T06:00:01Z",
+  "git_sha_at_freeze": "235724dc2be92310b988efc5bfb6447181d6c440",
+  "frozen_by": "AI-assisted revision, pending review",
+  "purpose": "regression_only",
+  "source_version": "2026-11-23-v3",
+  "hash_format": "sha256; LF for JSONL, raw bytes for images",
   "splits": {
-    "dev": 0.4,
-    "sealed_test": 0.6
+    "dev": 55,
+    "sealed_test": 86
   },
   "files": {
     "item_text_1_1.jsonl": {
-      "sha256": "635af35150a33a08447e7ac73c06c4f771e14e49f2defed4617e0481472a5869",
+      "sha256": "27b67b8bce682d49e7bf06e2b16d4b1e3ad5b721f4f2f09ccebfc45eb3cea444",
       "rows": 20,
       "annotators": [
-        "A"
-      ]
+        "A",
+        "AI-revised, pending review"
+      ],
+      "splits": {
+        "dev": 8,
+        "sealed_test": 12
+      }
     },
     "vision_1_2.jsonl": {
-      "sha256": "48edfae22c9827d9595a601bccbc8b628dedcf6fb271f5123c77b0d099ce3d46",
+      "sha256": "cde496d28843c4705f5f30aa4983d02eaae44233df3338272a6b217961bc1025",
       "rows": 15,
       "annotators": [
-        "A"
-      ]
+        "AI-revised, pending review"
+      ],
+      "splits": {
+        "dev": 6,
+        "sealed_test": 9
+      }
     },
     "intent_2_1.jsonl": {
-      "sha256": "e7c3ccede9c549674fc18012fbde008fdfbbed188dbce310d833d89bdb5f18cd",
+      "sha256": "89c52f1a0a81f64c6317a7f31926e19665898d0025f8b90616a6d188061291ba",
       "rows": 30,
       "annotators": [
-        "A"
-      ]
+        "A",
+        "AI-revised, pending review"
+      ],
+      "splits": {
+        "dev": 12,
+        "sealed_test": 18
+      }
     },
     "recall_2_3.jsonl": {
-      "sha256": "1d8300c2cb6057fc603ea7aeabc217bf687ba7bfc0d39613240e402b33587e11",
+      "sha256": "ede2908ca44e49d398689a25305cb2e7ddf293027c338e869e4e05235829dae0",
       "rows": 30,
       "annotators": [
-        "A"
-      ]
+        "A",
+        "AI-revised, pending review"
+      ],
+      "splits": {
+        "dev": 13,
+        "sealed_test": 17
+      }
     },
     "review_2_4.jsonl": {
-      "sha256": "9815500bb8b9c20f609041a0a47c301802ef928271a7cb70eea79be2d02a2a0f",
+      "sha256": "b49dc3eb94eaf40f9d84b626278b14c986175a05ab6c2ed4e08ac9ddc75e5bed",
       "rows": 30,
       "annotators": [
-        "A"
-      ]
+        "A",
+        "AI-revised, pending review"
+      ],
+      "splits": {
+        "sealed_test": 20,
+        "dev": 10
+      }
     },
     "concepts_1_4.jsonl": {
-      "sha256": "8697ba090a20a710f501aaf27f88dc0a9dd4584b58ef85e03b9b8926fa970011",
+      "sha256": "a69b2b2b947436d7127b7c45a439f10bf6d85a87a5f8da0676755a81ab954a8b",
       "rows": 16,
       "annotators": [
         "AI-drafted, pending review"
-      ]
+      ],
+      "splits": {
+        "dev": 6,
+        "sealed_test": 10
+      }
     },
     "items_pool_2_3.jsonl": {
       "sha256": "1b42b244244b3b33997382075496b4eb08475da5efa888c5e1b209a8190e3e2c",

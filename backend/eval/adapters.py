@@ -2,6 +2,7 @@
 import asyncio
 import dataclasses
 import io
+from contextlib import contextmanager
 from types import SimpleNamespace
 
 from PIL import Image, ImageDraw
@@ -88,19 +89,23 @@ def concept_catalog(rows):
     return catalog
 
 
+@contextmanager
 def _concept_db(catalog):
     """Fresh in-memory catalog per sample so rows cannot leak into each other."""
     engine = create_engine('sqlite://', connect_args={'check_same_thread': False},
                            poolclass=StaticPool)
-    models.Base.metadata.create_all(engine)
-    db = sessionmaker(bind=engine)()
-    for row in catalog:
-        db.add(models.Concept(id=row['id'], name=row['name'], definition=row['definition'],
-                              parent_id=row['parent'], category=row['category'], source='fixture'))
-        for alias in row.get('aliases', []):
-            db.add(models.ConceptAlias(alias=alias.lower(), concept_id=row['id'], source='fixture'))
-    db.flush()
-    return db
+    try:
+        models.Base.metadata.create_all(engine)
+        with sessionmaker(bind=engine)() as db:
+            for row in catalog:
+                db.add(models.Concept(id=row['id'], name=row['name'], definition=row['definition'],
+                                      parent_id=row['parent'], category=row['category'], source='fixture'))
+                for alias in row.get('aliases', []):
+                    db.add(models.ConceptAlias(alias=alias.lower(), concept_id=row['id'], source='fixture'))
+            db.flush()
+            yield db
+    finally:
+        engine.dispose()
 
 
 def _family_names(plan, catalog):
@@ -115,17 +120,6 @@ def _family_names(plan, catalog):
             for concept_id in plan.links]
 
 
-def _evidence_grounded(payload, item):
-    text = ' '.join(filter(None, [item.title, item.description, *(item.tags or [])])).lower()
-    if not isinstance(payload, dict):
-        return False
-    assignments = payload.get('assignments')
-    if not isinstance(assignments, list) or not assignments:
-        return True
-    return all(isinstance(entry, dict) and str(entry.get('evidence') or '').strip()
-               and str(entry['evidence']).strip().lower() in text for entry in assignments)
-
-
 def run_concept(input, settings, sink):
     """Propose + validate against a throwaway catalog; never writes or refreshes."""
     item = SimpleNamespace(title=input['item'].get('title', ''),
@@ -133,27 +127,24 @@ def run_concept(input, settings, sink):
                            tags=list(input['item'].get('tags') or []),
                            category=input['item'].get('category'))
     catalog = concept_catalog(input.get('catalog', []))
-    db = _concept_db(catalog)
     payload = concept_learning.propose(item, catalog, settings, observer=sink.append)
     try:
-        concept_learning.Proposal.model_validate(payload)
-        schema_valid = True
-    except (ValueError, TypeError):
-        schema_valid = False
-    grounded = _evidence_grounded(payload, item)
-    try:
-        plan = concept_learning.validate(db, item, payload)
-    except concept_learning.Rejected as error:
-        return {'decision': 'reject', 'reason': error.reason, 'families': [], 'aliases': [],
-                'evidence_grounded': grounded, 'schema_valid': schema_valid}
+        proposal = concept_learning.Proposal.model_validate(payload)
     except (ValueError, TypeError):
         return {'decision': 'reject', 'reason': 'invalid_schema', 'families': [], 'aliases': [],
-                'evidence_grounded': grounded, 'schema_valid': schema_valid}
+                'evidence_grounded': False, 'schema_valid': False}
+    grounded = all(concept_learning.has_evidence(item, a.evidence) for a in proposal.assignments)
+    with _concept_db(catalog) as db:
+        try:
+            plan = concept_learning.validate(db, item, proposal)
+        except concept_learning.Rejected as error:
+            return {'decision': 'reject', 'reason': error.reason, 'families': [], 'aliases': [],
+                    'evidence_grounded': grounded, 'schema_valid': True}
     families = _family_names(plan, catalog)
     return {'decision': 'apply', 'reason': 'learned' if plan.links else 'no_family',
             'families': families,
             'aliases': [alias for family in families for alias in family['aliases']],
-            'evidence_grounded': grounded, 'schema_valid': schema_valid}
+            'evidence_grounded': grounded, 'schema_valid': True}
 
 
 def render_image(spec):

@@ -8,7 +8,7 @@
 - 模型桩：`httpx.MockTransport` + `monkeypatch` 替换供应商 HTTP 客户端；单元测试不访问真实网络，不使用真实密钥。
 - 数据隔离：每个用例使用临时 SQLite 数据库与临时 `data_dir`，不触碰开发数据。
 - 断言层次：协议合法性（strict JSON/Schema）、护栏（引文逐字、排除项、偏好不拒绝）、状态机（草稿→发布、任务暂停/恢复/重试）、权限与脱敏。
-- 真实模型输出质量不在此处断言，而由 `backend/eval` 的人工标注数据集与指标评测衡量（见 `docs/AI_EVALUATION.md`）。
+- [历史评测](AI_EVALUATION.md)记录了远程模型的实际输出。当前 [v4 流水线样本](../backend/eval/datasets/manifest.json)用于离线回归，修订答案仍需人工复核。
 
 运行方式（仓库根目录）：
 

@@ -50,10 +50,19 @@ def percentile(values, pct):
 
 
 def recall_at_k(relevant, ranked, k=10):
+    """Undefined for a query without positives. Evaluate those queries separately."""
     relevant = set(relevant)
     if not relevant:
-        return 1.0
+        return None
     return len(relevant & set(ranked[:k])) / len(relevant)
+
+
+def recall_ranking(output):
+    """An empty list is valid. A missing or malformed ranking is a failed run."""
+    ranked = output.get('ranked') if isinstance(output, dict) else None
+    if not isinstance(ranked, list) or not all(isinstance(i, str) and i.strip() for i in ranked):
+        return None
+    return ranked if len(set(ranked)) == len(ranked) else None
 
 
 def cosine(a, b):
@@ -72,6 +81,13 @@ def quote_recall(gold_quotes, pred_quotes):
         return 1.0
     pred = [quote for quote in pred_quotes if isinstance(quote, str) and quote]
     return sum(any(quote in candidate for candidate in pred) for quote in gold) / len(gold)
+
+
+def clarification_matches(gold, out):
+    text = out.get('clarification')
+    if text is not None and not isinstance(text, str):
+        return False
+    return bool(gold['clarification_required']) == bool(text and text.strip())
 
 
 def grounding_rate(quotes, sources):

@@ -5,6 +5,7 @@ Creates its own database in tmpfs, binds a random loopback port, uses synthetic
 data and a stub mail sender, and removes only its own container in finally.
 No production database URL, backup, SMTP credentials, or volumes are used.
 """
+import argparse
 import json
 import secrets
 import subprocess
@@ -78,6 +79,12 @@ def legacy_upgrade(engine, factory):
         connection.execute(text('CREATE TABLE wanted_watches (wanted_id VARCHAR(36) PRIMARY KEY REFERENCES wanted_posts(id), intent_id VARCHAR(36) UNIQUE NOT NULL REFERENCES buyer_intents(id))'))
         connection.execute(text("INSERT INTO wanted_watches VALUES ('legacy-wanted', 'legacy-intent')"))
         connection.execute(text('ALTER TABLE users DROP COLUMN email_notifications'))
+        connection.execute(text('ALTER TABLE uploads DROP COLUMN uploaded_at'))
+        connection.execute(text("INSERT INTO uploads (path, user_id) VALUES ('legacy-image', 'demo-buyer')"))
+        connection.execute(text('ALTER TABLE login_sessions ALTER COLUMN created_at DROP NOT NULL, '
+                                'ALTER COLUMN refreshed_at DROP NOT NULL'))
+        connection.execute(text("INSERT INTO login_sessions (token_hash, user_id, created_at, refreshed_at, expires_at) "
+                                "VALUES ('legacy-session', 'demo-buyer', '2000-01-01', '2000-01-02', '2000-01-09')"))
     for _ in range(2):
         prepare_database(engine)
         with factory() as db:
@@ -91,6 +98,11 @@ def legacy_upgrade(engine, factory):
             assert connection.scalar(text("SELECT column_default FROM information_schema.columns WHERE table_name='users' AND column_name='email_notifications'")) == 'true'
             # A persisted opt-out must not be overwritten by default migration.
             assert connection.scalar(text("SELECT email_notifications FROM users WHERE id='demo-buyer'")) is False
+            assert connection.execute(text("SELECT user_id, uploaded_at FROM uploads WHERE path='legacy-image'")).one() == ('demo-buyer', None)
+            assert connection.scalar(text("SELECT created_at='2000-01-01' AND refreshed_at='2000-01-02' "
+                                          "AND expires_at='2000-01-09' FROM login_sessions WHERE token_hash='legacy-session'"))
+            columns = {c['name']: c for c in inspect(connection).get_columns('login_sessions')}
+            assert not columns['created_at']['nullable'] and not columns['refreshed_at']['nullable']
         tables = set(inspect(engine).get_table_names())
         assert {'chat_email_queue', 'chat_email_receipts'} <= tables and 'wanted_watches' not in tables
         for table in ('items', 'buyer_intents', 'wanted_posts'):
@@ -231,6 +243,10 @@ def mail_checks(engine, factory, settings):
 
 
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--schema-only', action='store_true',
+                        help='test fresh setup and legacy migrations without starting the web application')
+    args = parser.parse_args()
     docker('image', 'inspect', IMAGE)
     name = 'yandu-followup-verify-' + uuid4().hex[:12]
     password = secrets.token_hex(24)
@@ -256,7 +272,12 @@ def main():
                 time.sleep(0.5)
         factory = sessionmaker(engine, expire_on_commit=False)
         legacy_upgrade(engine, factory)
-        checks.append('legacy_schema_upgrade_idempotent_preserves_data')
+        checks.extend(['legacy_schema_upgrade_idempotent_preserves_data',
+                       'session_times_preserved_and_required', 'legacy_upload_time_unknown'])
+        if args.schema_only:
+            print(json.dumps({'status': 'passed', 'postgresql': version, 'checks': checks,
+                              'storage': 'isolated tmpfs'}), flush=True)
+            return
         with tempfile.TemporaryDirectory(prefix='yandu-pg-verify-') as directory:
             settings = Settings(app_env='local', database_url=url, data_dir=Path(directory), demo_mode=True,
                                 ai_mode='local', embedding_mode='local', session_cookie_secure=False,

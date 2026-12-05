@@ -14,7 +14,17 @@ jobs:
           cache: pip
           cache-dependency-path: backend/requirements.lock.txt
       - run: pip install -r backend/requirements.lock.txt
+      - name: Verify legacy migrations on isolated PostgreSQL
+        if: runner.os == 'Linux'
+        run: |
+          docker pull pgvector/pgvector:pg16
+          python scripts/verify_followup_postgres.py --schema-only
       - run: python -m pytest backend/tests evals/tests -q
+      - name: Check database field dictionary
+        run: python scripts/export_data_schema.py --check
+      - name: Validate AI pipeline datasets
+        working-directory: backend
+        run: python -m eval.cli dry-run --split all
       - name: Validate model evaluation cases
         run: python scripts/run_model_eval.py validate
       - name: Run offline model baseline
