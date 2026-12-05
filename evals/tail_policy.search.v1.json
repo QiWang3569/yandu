@@ -1,0 +1,24 @@
+{
+  "version": "search-tail-v1",
+  "status": "draft",
+  "provenance": "AI 在检查本批回归结果后，按用户要求草拟的目录配对，尚待团队逐条复核。仅作开发回归，不能用于验证泛化能力。",
+  "dataset_hash": "dcf4c698a5604ff34fef5072126d8e95acd8de266dff6536b1160a1e558701e9",
+  "catalog_hash": "6a5558b6bea934326fba61e6e2ef96986ad7211f4ebaf96306a53c733c9d0fb3",
+  "judgments": [
+    {
+      "case_ids": ["search-core-02", "search-ambiguity-08"],
+      "tail_ids": ["b05"],
+      "reason": "b05 同为教材，课程不同。所有高数教材排完后可以列为延伸结果。"
+    },
+    {
+      "case_ids": ["search-ood-06"],
+      "tail_ids": ["d01", "d02", "x02"],
+      "reason": "d01 为其他品牌的笔记本，d02 是 MacBook 充电器，x02 是笔记本支架。可列在 MacBook Air 整机之后，配件适配情况仍需确认。"
+    },
+    {
+      "case_ids": ["search-confusable-08"],
+      "tail_ids": ["d07"],
+      "reason": "d07 是附带接收器的无线键盘，是否单卖及适配情况待确认。可以列在单卖接收器 x03 之后。"
+    }
+  ]
+}

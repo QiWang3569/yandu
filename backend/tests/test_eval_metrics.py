@@ -33,7 +33,8 @@ def test_percentile_interpolates():
 def test_recall_at_k():
     assert metrics.recall_at_k(['a', 'b'], ['a', 'c'], 10) == 0.5
     assert metrics.recall_at_k(['x'], ['a', 'b', 'c'], 2) == 0.0
-    assert metrics.recall_at_k([], []) == 1.0
+    assert metrics.recall_at_k([], []) is None
+    assert metrics.recall_at_k([], ['a']) is None
 
 
 def test_cosine_rejects_mismatched_and_zero_vectors():

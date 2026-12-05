@@ -64,3 +64,17 @@ def intent(client, query='蹲一个万柳附近 300 元以内的静音鼠标'):
     parsed = client.post('/api/v1/intents/parse', json={'raw_query': query})
     assert parsed.status_code == 200, parsed.text
     return client.post('/api/v1/intents/', json={'raw_query': query, 'parsed': parsed.json()['parsed']})
+
+
+def login_member(client):
+    """Create a synthetic member outside the demo account namespace."""
+    from app.models import User
+    from app.password_auth import hash_password
+
+    credentials = {'email': 'concept-test@stu.pku.edu.cn', 'password': 'FixtureOnly9'}
+    with client.app.state.session_factory.begin() as db:
+        db.add(User(email=credentials['email'], nickname='测试同学', campus='万柳学区',
+                    password_hash=hash_password(credentials['password'])))
+    response = client.post('/api/v1/auth/password/login', json=credentials)
+    assert response.status_code == 200, response.text
+    return response.json()['user']

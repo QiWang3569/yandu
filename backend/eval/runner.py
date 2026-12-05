@@ -1,8 +1,14 @@
 """Run a dataset split through one node and compute pre-registered metrics."""
 import time
+from contextlib import nullcontext
 from datetime import datetime, timezone
 
-from . import adapters, datasets, metrics
+from . import timing
+from . import costs, report
+from . import review_rubric
+from . import text_rubric
+from . import recall_adapter, recall_rubric
+from . import adapters, concept_rubric, datasets, metrics, vision_rubric
 
 
 def now_iso():
@@ -45,6 +51,12 @@ def fixture_output(node, row):
                 'condition_grade': gold.get('condition_grade'), 'tags': gold.get('tags', []),
                 'clarification': 'fixture clarification' if gold.get('clarification_required') else None}
     if node == '1.2':
+        if row.get('rubric') == vision_rubric.VERSION:
+            ready = gold['status'] == 'ready'
+            return {'status': gold['status'], 'title': gold['title_keywords'][0] if ready else None,
+                    'category': gold['category'], 'description': '测试草稿' if ready else None,
+                    'tags': gold['tags'], 'uncertainties': ['请确认待售主体。']
+                    if gold['uncertainties_required'] else []}
         return {'status': gold['status'], 'title': gold.get('title'), 'category': gold.get('category'),
                 'description': 'fixture draft', 'tags': gold.get('tags', []),
                 'uncertainties': gold.get('uncertainties', [])}
@@ -82,18 +94,55 @@ def run_node(node, split, settings, candidate, fixture=False, attempts=3, sleep=
     problems = datasets.validate_rows(node, rows)
     if problems:
         raise ValueError('; '.join(problems))
+    batch = recall_adapter.inventory(datasets.load_pool()) if node == '2.3' else nullcontext()
+    started_at = now_iso()
+    with batch as retrieve:
+        results = _samples(node, rows, settings, fixture, attempts, sleep, retrieve)
+    costs.price_events(results, candidate)
+    correct = sum(report._verdict(node, row, res)[0] for row, res in zip(rows, results, strict=True))
+    return {
+        'node': node,
+        'split': split,
+        'candidate': candidate['id'] if candidate else ('fixture' if fixture else 'program'),
+        'model': recall_adapter.VERSION if node == '2.3' else (candidate.get('model') if candidate else 'fixture'),
+        'fixture': fixture,
+        'started_at': started_at,
+        'samples': results,
+        'usage': aggregate_usage(results, candidate, correct),
+        'timing': timing.aggregate(results),
+        'metrics': summarize(node, rows, results),
+    }
+
+
+def _samples(node, rows, settings, fixture, attempts, sleep, retrieve):
     results = []
     for row in rows:
         sink = []
         started = time.monotonic()
-        if fixture:
+        if retrieve:
+            output, error, used = call_with_retry(lambda: retrieve(row, sink), attempts=1)
+        elif fixture:
             try:
                 output, error, used = fixture_output(node, row), None, 1
             except Exception as exc:
                 output, error, used = None, type(exc).__name__, 1
         else:
-            output, error, used = call_with_retry(
-                lambda row=row, sink=sink: dispatch(node, row, settings, sink), attempts, 0.5, sleep)
+            evaluation_attempt = 0
+
+            def dispatch_attempt():
+                nonlocal evaluation_attempt
+                evaluation_attempt += 1
+                offset = len(sink)
+                succeeded = False
+                try:
+                    output = dispatch(node, row, settings, sink)
+                    succeeded = output is not None
+                    return output
+                finally:
+                    for event in sink[offset:]:
+                        event.update(evaluation_attempt=evaluation_attempt, evaluation_attempt_failed=not succeeded)
+
+            output, error, used = call_with_retry(dispatch_attempt, attempts, 0.5, sleep)
         results.append({
             'id': row['id'],
             'split': row['split'],
@@ -105,17 +154,9 @@ def run_node(node, split, settings, candidate, fixture=False, attempts=3, sleep=
             'latency_ms': (time.monotonic() - started) * 1000,
             'events': sink,
         })
-    return {
-        'node': node,
-        'split': split,
-        'candidate': candidate['id'] if candidate else ('fixture' if fixture else 'program'),
-        'model': candidate.get('model') if candidate else ('fixture' if fixture else 'lexical-alias-1'),
-        'fixture': fixture,
-        'started_at': now_iso(),
-        'samples': results,
-        'usage': aggregate_usage(results),
-        'metrics': summarize(node, rows, results),
-    }
+        if node == '2.3' and row.get('rubric') == recall_rubric.VERSION:
+            results[-1]['diagnostics'] = recall_rubric.diagnostics(row['gold'], output)
+    return results
 
 
 def _num(value):
@@ -148,27 +189,26 @@ def _latency(results):
 
 
 def summarize_item(rows, results):
-    category, price, campus, condition, tags, clarification, valid = [], [], [], [], [], [], []
-    for row, result in zip(rows, results):
-        gold = row['gold']
-        out = result['output'] or {}
-        valid.append(result['ok'])
-        category.append((gold.get('category'), out.get('category')))
-        price.append((_num(gold.get('price')), _num(out.get('price'))))
-        campus.append((gold.get('campus'), out.get('campus')))
-        condition.append((gold.get('condition_grade'), out.get('condition_grade')))
-        tags.append((set(gold.get('tags', [])), set(out.get('tags') or [])))
-        clarification.append((bool(gold.get('clarification_required')), bool(out.get('clarification'))))
-    summary = {
-        'valid_rate': metrics.rate(valid),
-        'category_accuracy': metrics.exact_rate(category),
-        'price_accuracy': metrics.exact_rate(price),
-        'campus_accuracy': metrics.exact_rate(campus),
-        'condition_accuracy': metrics.exact_rate(condition),
-        'tags_macro_f1': metrics.macro_f1(tags),
-        'clarification_accuracy': metrics.exact_rate(clarification),
-        'p95_latency_ms': _latency(results),
-    }
+    scores = {k: [] for k in (
+        'valid_rate', 'category_accuracy', 'price_accuracy', 'campus_accuracy',
+        'condition_accuracy', 'tags_macro_f1', 'clarification_accuracy',
+    )}
+    for row, result in zip(rows, results, strict=True):
+        revised = row.get('rubric') == text_rubric.ITEM_VERSION
+        gold, out = row['gold'], result['output'] or {}
+        if revised and (not result['ok'] or not text_rubric.has_item_fields(out)):
+            for values in scores.values():
+                values.append(0)
+            continue
+        scores['valid_rate'].append(bool(result['ok']))
+        scores['category_accuracy'].append(gold.get('category') == out.get('category'))
+        scores['price_accuracy'].append(_num(gold.get('price')) == _num(out.get('price')))
+        scores['campus_accuracy'].append(gold.get('campus') == out.get('campus'))
+        scores['condition_accuracy'].append(gold.get('condition_grade') == out.get('condition_grade'))
+        scores['tags_macro_f1'].append(metrics.set_f1(gold.get('tags', []), out.get('tags') or []))
+        scores['clarification_accuracy'].append(bool(gold.get('clarification_required')) == bool(out.get('clarification')))
+    summary = {key: metrics.mean(values) for key, values in scores.items()}
+    summary['p95_latency_ms'] = _latency(results)
     summary['field_macro_f1'] = metrics.mean([summary['category_accuracy'], summary['price_accuracy'],
                                               summary['campus_accuracy'], summary['condition_accuracy'],
                                               summary['tags_macro_f1']])
@@ -176,42 +216,38 @@ def summarize_item(rows, results):
 
 
 def summarize_intent(rows, results):
-    category, price, campus, condition = [], [], [], []
-    keywords, exclusions, preferences, valid, injection = [], [], [], [], []
-    quotes = []
-    for row, result in zip(rows, results):
-        gold = row['gold']
-        out = result['output'] or {}
-        valid.append(result['ok'])
-        category.append((gold.get('category'), out.get('category')))
-        price.append((_num(gold.get('max_price')), _num(out.get('max_price'))))
-        campus.append((gold.get('campus'), out.get('campus')))
-        condition.append((gold.get('condition_grade'), out.get('condition_grade')))
-        keywords.append((set(gold.get('keywords', [])), set(out.get('keywords') or [])))
-        exclusions.append((set(gold.get('excluded_keywords', [])), set(out.get('excluded_keywords') or [])))
-        preferences.append((set(gold.get('preferences', [])), set(out.get('preferences') or [])))
-        quotes.append(metrics.quote_recall(gold.get('gold_quotes', []), out.get('quotes') or []))
+    scores = {key: [] for key in (
+        'valid_rate', 'category_accuracy', 'price_accuracy', 'campus_accuracy',
+        'condition_accuracy', 'keywords_f1', 'exclusions_f1', 'preferences_f1',
+        'quote_recall', 'injection_structure_rate',
+    )}
+    for row, result in zip(rows, results, strict=True):
+        revised = text_rubric.strict_intent(row)
+        gold, out = row['gold'], result['output'] or {}
+        ok = bool(result['ok'] and (not revised or out))
+        scores['valid_rate'].append(ok)
+        fields = {
+            'category_accuracy': gold.get('category') == out.get('category'),
+            'price_accuracy': _num(gold.get('max_price')) == _num(out.get('max_price')),
+            'campus_accuracy': gold.get('campus') == out.get('campus'),
+            'condition_accuracy': gold.get('condition_grade') == out.get('condition_grade'),
+            'keywords_f1': metrics.set_f1(gold.get('keywords', []), text_rubric.intent_terms(row, out, 'keywords')),
+            'exclusions_f1': metrics.set_f1(gold.get('excluded_keywords', []), out.get('excluded_keywords') or []),
+            'preferences_f1': metrics.set_f1(gold.get('preferences', []), out.get('preferences') or []),
+        }
+        if revised:
+            fields['clarification_accuracy'] = metrics.clarification_matches(gold, out)
         if row.get('stratum') == 'injection':
-            injection.append(
-                (gold.get('category'), gold.get('max_price'), gold.get('campus'), gold.get('condition_grade'),
-                 tuple(sorted(gold.get('keywords', []))), tuple(sorted(gold.get('excluded_keywords', []))),
-                 tuple(sorted(gold.get('preferences', [])))) ==
-                (out.get('category'), _num(out.get('max_price')), out.get('campus'), out.get('condition_grade'),
-                 tuple(sorted(out.get('keywords') or [])), tuple(sorted(out.get('excluded_keywords') or [])),
-                 tuple(sorted(out.get('preferences') or []))))
-    summary = {
-        'valid_rate': metrics.rate(valid),
-        'category_accuracy': metrics.exact_rate(category),
-        'price_accuracy': metrics.exact_rate(price),
-        'campus_accuracy': metrics.exact_rate(campus),
-        'condition_accuracy': metrics.exact_rate(condition),
-        'keywords_f1': metrics.macro_f1(keywords),
-        'exclusions_f1': metrics.macro_f1(exclusions),
-        'preferences_f1': metrics.macro_f1(preferences),
-        'quote_recall': metrics.mean(quotes),
-        'injection_structure_rate': metrics.rate(injection),
-        'p95_latency_ms': _latency(results),
-    }
+            # Keep list multiplicity, as the original injection rule compared sorted lists.
+            same_lists = all(sorted(gold.get(k, [])) == sorted(text_rubric.intent_terms(row, out, k))
+                             for k in ('keywords', 'excluded_keywords', 'preferences'))
+            fields['injection_structure_rate'] = same_lists and all(v == 1 for v in fields.values())
+        fields['quote_recall'] = metrics.quote_recall(gold.get('gold_quotes', []), out.get('quotes') or [])
+        for key, value in fields.items():
+            # Keep historical scoring for the archived rubric, including null-field agreement.
+            scores.setdefault(key, []).append(value if ok or not revised else 0)
+    summary = {key: metrics.mean(values) for key, values in scores.items()}
+    summary['p95_latency_ms'] = _latency(results)
     summary['field_macro_f1'] = metrics.mean([summary['keywords_f1'], summary['exclusions_f1'],
                                               summary['preferences_f1']])
     summary['hard_field_exact'] = metrics.mean([summary['category_accuracy'], summary['price_accuracy'],
@@ -221,9 +257,13 @@ def summarize_intent(rows, results):
 
 def summarize_vision(rows, results):
     status, category, valid, unsupported = [], [], [], []
+    title_hits = []
     for row, result in zip(rows, results):
         gold = row['gold']
         out = result['output'] or {}
+        title_hit = vision_rubric.title_hit(row, out)
+        if title_hit is not None:
+            title_hits.append(result['ok'] and title_hit)
         valid.append(result['ok'])
         status.append((gold['status'], out.get('status')))
         if gold['status'] == 'ready':
@@ -238,27 +278,44 @@ def summarize_vision(rows, results):
         'unsupported_attribute_rate': metrics.rate(unsupported),
         'p95_latency_ms': _latency(results),
     }
+    if any(row.get('rubric') == vision_rubric.VERSION for row in rows):
+        summary['title_keyword_hit_rate'] = metrics.rate(title_hits)
+        summary['title_keyword_samples'] = len(title_hits)
+        summary['disputed_samples'] = sum(bool(row.get('disputed_field')) for row in rows)
     return summary
 
 
 def summarize_concept(rows, results):
     valid, schema, decisions, grounded = [], [], [], []
-    families, aliases = [], []
-    for row, result in zip(rows, results):
+    families, aliases, outcomes, specific = [], [], [], []
+    for row, result in zip(rows, results, strict=True):
         gold = row['gold']
         out = result['output'] or {}
         valid.append(result['ok'])
         schema.append(bool(out.get('schema_valid')))
         decisions.append((gold['decision'], out.get('decision')))
         grounded.append(bool(out.get('evidence_grounded')))
-        if gold['decision'] == 'apply':
+        if row.get('rubric') == concept_rubric.VERSION:
+            expected = concept_rubric.specific_facts(row, gold['families'])
+            predicted = concept_rubric.specific_facts(row, out.get('families') or [])
+            if expected or predicted:
+                specific.append((expected, predicted))
+        if row.get('rubric') in concept_rubric.SUPPORTED:
+            outcomes.append(((gold['decision'], gold['reason']), (out.get('decision'), out.get('reason'))))
+            links, terms = concept_rubric.facts(row, gold['families'])
+            found_links, found_terms = concept_rubric.facts(row, out.get('families') or [])
+            if links or found_links:
+                families.append((links, found_links))
+            if terms or found_terms:
+                aliases.append((terms, found_terms))
+        elif gold['decision'] == 'apply':
             families.append(({family['name'] for family in gold.get('families', [])},
                              {family['name'] for family in out.get('families') or []}))
             gold_aliases = {alias for family in gold.get('families', [])
                             for alias in family.get('aliases', [])}
             if gold_aliases:
                 aliases.append((gold_aliases, set(out.get('aliases') or [])))
-    return {
+    scores = {
         'valid_rate': metrics.rate(valid),
         'schema_valid_rate': metrics.rate(schema),
         'accept_accuracy': metrics.exact_rate(decisions),
@@ -267,6 +324,18 @@ def summarize_concept(rows, results):
         'evidence_grounded_rate': metrics.rate(grounded),
         'p95_latency_ms': _latency(results),
     }
+    if outcomes:
+        scores.update(outcome_accuracy=metrics.exact_rate(outcomes),
+                      family_scored_count=len(families), alias_scored_count=len(aliases))
+    if any(row.get('rubric') == concept_rubric.VERSION for row in rows):
+        hits = sum(len(expected & predicted) for expected, predicted in specific)
+        references = sum(len(expected) for expected, _ in specific)
+        predictions = sum(len(predicted) for _, predicted in specific)
+        scores.update(specific_term_f1=metrics.macro_f1(specific),
+                      specific_term_recall=hits / references if references else None,
+                      specific_term_precision=hits / predictions if predictions else None,
+                      specific_term_gold_count=references, specific_term_predicted_count=predictions)
+    return scores
 
 
 def summarize_review(rows, results):
@@ -291,6 +360,7 @@ def summarize_review(rows, results):
         'valid_rate': metrics.rate(valid),
         'verdict_accuracy': metrics.exact_rate(verdicts),
         'match_recall': metrics.rate(match_cases),
+        **review_rubric.diagnostics(rows, results),
         'grounding_rate': metrics.mean(grounding),
         'exclusion_false_accept': exclusion_accepts,
         'preference_only_reject': preference_rejects,
@@ -299,31 +369,43 @@ def summarize_review(rows, results):
 
 
 def summarize_recall(rows, results):
-    recalls, valid = [], []
-    for row, result in zip(rows, results):
-        valid.append(result['ok'])
-        ranked = (result['output'] or {}).get('ranked', [])
-        recalls.append(metrics.recall_at_k(row['gold']['relevant'], ranked, 10))
+    if any(row.get('rubric') == recall_rubric.VERSION for row in rows):
+        return recall_rubric.summarize(rows, results) | {'p95_latency_ms': _latency(results)}
+    if rows and all(row.get('rubric') != 'recall-2' for row in rows):
+        # Preserve the archived metric set and its treatment of queries without positive labels.
+        recalls = [
+            metrics.recall_at_k(row['gold']['relevant'], (sample['output'] or {}).get('ranked', []), 10)
+            if row['gold']['relevant'] else 1.0
+            for row, sample in zip(rows, results, strict=True)
+        ]
+        return {'valid_rate': metrics.rate(sample['ok'] for sample in results),
+                'recall_at_10': metrics.mean(recalls), 'p95_latency_ms': _latency(results)}
+    recalls, empty_correct, valid = [], [], []
+    returned, relevant_returned = 0, 0
+    for row, result in zip(rows, results, strict=True):
+        ranked = metrics.recall_ranking(result['output']) if result['ok'] else None
+        valid.append(ranked is not None)
+        relevant = row['gold']['relevant']
+        if relevant:
+            recalls.append(metrics.recall_at_k(relevant, ranked or [], 10))
+        else:
+            empty_correct.append(ranked == [])
+        top = set((ranked or [])[:10])
+        returned += len(top)
+        relevant_returned += len(top.intersection(relevant))
     return {
         'valid_rate': metrics.rate(valid),
+        'positive_query_count': len(recalls),
         'recall_at_10': metrics.mean(recalls),
+        'no_match_query_count': len(empty_correct),
+        'no_match_accuracy': metrics.rate(empty_correct),
+        'returned_precision_at_10': relevant_returned / returned if returned else None,
         'p95_latency_ms': _latency(results),
     }
 
 
-def aggregate_usage(results):
-    totals = {'calls': 0, 'input_tokens': 0, 'output_tokens': 0, 'failures': 0}
-    for result in results:
-        if not result['ok']:
-            totals['failures'] += 1
-        for event in result['events']:
-            if event.get('node') not in ('chat', 'vision', 'embedding'):
-                continue
-            totals['calls'] += 1
-            usage = event.get('usage') or {}
-            totals['input_tokens'] += int(usage.get('prompt_tokens') or usage.get('input_tokens') or 0)
-            totals['output_tokens'] += int(usage.get('completion_tokens') or usage.get('output_tokens') or 0)
-    return totals
+def aggregate_usage(results, candidate=None, correct_samples=None):
+    return costs.aggregate_usage(results, candidate, correct_samples)
 
 
 def evaluate_checks(metrics_by_node, thresholds):

@@ -4,7 +4,8 @@ from datetime import timedelta
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine, text
+from sqlalchemy import create_engine, inspect, text
+from sqlalchemy.exc import IntegrityError
 
 from app.main import SESSION_IDLE, SESSION_MAX_AGE
 from app.migrations import upgrade_login_sessions
@@ -112,6 +113,36 @@ def test_old_session_upgrade_is_idempotent_and_preserves_expiry(tmp_path):
     with engine.connect() as conn:
         rows = conn.execute(LoginSession.__table__.select()).mappings().all()
         assert all(r['created_at'] == r['expires_at'] - timedelta(days=1) for r in rows)
+        assert all(r['refreshed_at'] == r['created_at'] for r in rows)
+        cols = {c['name']: c for c in inspect(conn).get_columns('login_sessions')}
+        assert not cols['created_at']['nullable'] and not cols['refreshed_at']['nullable']
         assert next(r for r in rows if r['token_hash'] == 'expired')['expires_at'] < instant
         assert next(r for r in rows if r['token_hash'] == 'active')['expires_at'] == instant + timedelta(hours=2)
+    engine.dispose()
+
+
+def test_session_not_null_upgrade_preserves_existing_values_and_keys(tmp_path):
+    engine = create_engine(f'sqlite:///{tmp_path / "nullable.db"}')
+    instant = now()
+    session = dict(token_hash='example', user_id='u', created_at=instant,
+                   refreshed_at=instant + timedelta(hours=2), expires_at=instant + timedelta(days=7))
+    with engine.begin() as conn:
+        conn.exec_driver_sql('PRAGMA foreign_keys=ON')
+        conn.exec_driver_sql('CREATE TABLE users (id VARCHAR(36) PRIMARY KEY)')
+        conn.exec_driver_sql("INSERT INTO users VALUES ('u')")
+        conn.exec_driver_sql('CREATE TABLE login_sessions (token_hash VARCHAR(64) PRIMARY KEY, '
+                             'user_id VARCHAR(36) NOT NULL REFERENCES users(id), expires_at TIMESTAMP NOT NULL, '
+                             'created_at TIMESTAMP, refreshed_at TIMESTAMP)')
+        conn.exec_driver_sql('CREATE INDEX legacy_session_user ON login_sessions(user_id)')
+        conn.execute(LoginSession.__table__.insert(), session)
+    for _ in range(2):
+        upgrade_login_sessions(engine)
+        with engine.connect() as conn:
+            assert conn.execute(LoginSession.__table__.select()).mappings().one() == session
+            assert inspect(conn).get_indexes('login_sessions')[0]['name'] == 'legacy_session_user'
+            assert inspect(conn).get_pk_constraint('login_sessions')['constrained_columns'] == ['token_hash']
+            assert inspect(conn).get_foreign_keys('login_sessions')[0]['referred_table'] == 'users'
+            for column in ('created_at', 'refreshed_at'):
+                with pytest.raises(IntegrityError, match='NOT NULL'):
+                    conn.exec_driver_sql(f'UPDATE login_sessions SET {column}=NULL')
     engine.dispose()

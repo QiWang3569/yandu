@@ -68,9 +68,11 @@ services:
       PGUSER: yandu
       PGDATABASE: yandu
       PGPASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+      APP_DATA_DIR: /app-data
       BACKUP_RETENTION_DAYS: ${BACKUP_RETENTION_DAYS:-14}
     entrypoint: ["sh", "/usr/local/bin/backup_postgres.sh"]
     volumes:
+      - app_data:/app-data:ro
       - ./scripts/backup_postgres.sh:/usr/local/bin/backup_postgres.sh:ro
       - ./data/backups/postgres:/backups
     networks: [private]

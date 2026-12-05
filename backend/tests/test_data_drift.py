@@ -8,6 +8,52 @@ from app.models import Base, Item, TelemetryEvent
 from app.schemas import CATEGORIES
 
 
+def test_drift_in_buyers_selected_items_uses_only_checkable_pairs(tmp_path, monkeypatch, capsys):
+    import json
+    import sys
+
+    from app.models import Intent, User
+    from app.recall_telemetry import RecallRound, RecallSelection
+    from scripts.check_data_drift import main
+
+    database_url = f'sqlite:///{tmp_path / "selection.db"}'
+    engine = create_engine(database_url)
+    Base.metadata.create_all(engine)
+    end = datetime(2026, 12, 1)
+    with Session(engine) as db:
+        for actor in ('buyer', 'demo-buyer', 'seller'):
+            db.add(User(id=actor, email=f'{actor}@example.test', nickname=actor, campus='测试校区'))
+        item_ids = [f'item-{i}' for i in range(32)]
+        for item_id in item_ids:
+            db.add(Item(id=item_id, seller_id='seller', title='测试商品', category=CATEGORIES[0],
+                        price_cents=100, campus='测试校区'))
+        for window, days_ago, missing in [('baseline', 8, 3), ('recent', 1, 9)]:
+            at = end - timedelta(days=days_ago)
+            for actor in ('buyer', 'demo-buyer'):
+                intent_id = f'{actor}-{window}'
+                db.add(Intent(id=intent_id, buyer_id=actor, raw_query='测试需求', condition_version='v1'))
+                db.add(RecallRound(id=intent_id, intent_id=intent_id, condition_version='v1',
+                                   captured_at=at - timedelta(hours=1), completed_at=at,
+                                   spec={}, inventory=[], candidate_limit=30, threshold=0,
+                                   served_ids=item_ids[missing:30], keyword_ids=item_ids[missing:30],
+                                   shadow_model='local', shadow_status='disabled'))
+                for item_id, status in zip(item_ids, ['eligible'] * 30 + ['ineligible', 'missing_round'], strict=True):
+                    db.add(RecallSelection(intent_id=intent_id, condition_version='v1', item_id=item_id,
+                                           round_id=None if status == 'missing_round' else intent_id,
+                                           source='buyer', status=status, selected_at=at))
+        db.commit()
+    engine.dispose()
+    monkeypatch.setenv('DATABASE_URL', database_url)
+    monkeypatch.setattr(sys, 'argv', ['check_data_drift.py', '--end-date', '2026-12-01', '--fail-on-alert'])
+    assert main() == 1
+    report = json.loads(capsys.readouterr().out)
+    metric, = [row for row in report['metrics'] if row['metric'] == '已选商品中未进入候选的占比']
+    assert metric['group'] == '线上全部可核配对'
+    assert metric['baseline'] == {'n': 3, 'd': 30}
+    assert metric['recent'] == {'n': 9, 'd': 30}
+    assert (metric['delta_pp'], metric['status']) == (20, 'alert')
+
+
 def test_window_counts_and_alert_boundary():
     engine = create_engine('sqlite://')
     Base.metadata.create_all(engine)

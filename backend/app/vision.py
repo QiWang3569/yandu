@@ -188,6 +188,9 @@ def vision_content(images, note):
     return content
 
 
+PROVIDER_ATTEMPTS = 2
+
+
 class VisionService:
     def __init__(self, settings, observer=None):
         self.settings = settings
@@ -272,7 +275,7 @@ class VisionService:
         return result
 
     async def _complete(self, images, note, prompt, schema, max_tokens):
-        started = time.monotonic()
+        from .provider_accounting import observe_response, provider_request
         content = vision_content(images, note)
         payload = {'model': self.settings.vision_model, 'stream': False, 'temperature': 0.1,
                    'max_tokens': max_tokens, 'response_format': {'type': 'json_object'},
@@ -280,39 +283,29 @@ class VisionService:
         if self.settings.vision_thinking:
             payload['thinking'] = {'type': self.settings.vision_thinking}
         async with httpx.AsyncClient(timeout=self.settings.vision_timeout, follow_redirects=False) as client:
-            for attempt in range(2):
-                response = await client.post(self.settings.vision_url.rstrip('/') + '/chat/completions',
-                                             headers={'Authorization': 'Bearer ' + self.settings.vision_key}, json=payload)
-                if attempt == 0 and (response.status_code == 429 or response.status_code >= 500):
+            for attempt in range(1, PROVIDER_ATTEMPTS + 1):
+                if attempt > 1:
                     await asyncio.sleep(0.5)
-                    continue
-                if response.status_code != 200:
-                    raise HTTPException(502, '识图服务暂不可用，请稍后重试或手动填写')
-                break
-        try:
-            body = response.json()
-            from .observability import collect_provider_usage
+                with provider_request(self.observer, 'vision', self.settings.vision_model,
+                                      attempt=attempt, url=self.settings.vision_url) as event:
+                    response = await client.post(self.settings.vision_url.rstrip('/') + '/chat/completions',
+                                                 headers={'Authorization': 'Bearer ' + self.settings.vision_key}, json=payload)
+                    observe_response(response, event)
+                    if attempt < PROVIDER_ATTEMPTS and (response.status_code == 429 or response.status_code >= 500):
+                        continue
+                    if response.status_code != 200:
+                        raise HTTPException(502, '识图服务暂不可用，请稍后重试或手动填写')
+                    try:
+                        body = response.json()
+                        from .observability import collect_provider_usage
 
-            collect_provider_usage(body)
-            self._observe({'node': 'vision', 'model': self.settings.vision_model,
-                           'elapsed_ms': (time.monotonic() - started) * 1000,
-                           'usage': body.get('usage') if isinstance(body, dict) else None})
-            choice = body['choices'][0]
-            if choice.get('finish_reason') != 'stop':
-                raise ValueError('incomplete answer')
-            return schema.model_validate_json(choice['message']['content'], strict=True)
-        except (ValueError, TypeError, KeyError, IndexError, AttributeError, ValidationError):
-            self._observe({'node': 'vision', 'model': self.settings.vision_model, 'error': 'invalid_result',
-                           'elapsed_ms': (time.monotonic() - started) * 1000})
-            raise HTTPException(502, '识图结果不完整，请重试或手动填写') from None
-
-    def _observe(self, data):
-        if self.observer is None:
-            return
-        try:
-            self.observer(data)
-        except Exception:
-            pass
+                        collect_provider_usage(body)
+                        choice = body['choices'][0]
+                        if choice.get('finish_reason') != 'stop':
+                            raise ValueError('incomplete answer')
+                        return schema.model_validate_json(choice['message']['content'], strict=True)
+                    except (ValueError, TypeError, KeyError, IndexError, AttributeError, ValidationError):
+                        raise HTTPException(502, '识图结果不完整，请重试或手动填写') from None
 
 
 def register_vision(app, get_db, require_user, settings):

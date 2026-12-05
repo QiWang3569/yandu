@@ -2,6 +2,7 @@
 import asyncio
 import dataclasses
 import io
+from contextlib import contextmanager
 from types import SimpleNamespace
 
 from PIL import Image, ImageDraw
@@ -14,6 +15,7 @@ from app.schemas import CATEGORIES
 from app.vision import SYSTEM_PROMPT, VisionDraft, VisionService
 
 from .datasets import DATASET_DIR
+from .text_rubric import has_item_fields
 
 
 def text_settings(settings, model, url, key):
@@ -31,7 +33,9 @@ def embedding_settings(settings, model, url, key):
 
 
 def run_item(raw, settings, sink):
-    parsed = services.parse_item(raw, settings, observer=sink.append)
+    parsed = services.parse_item(raw, settings, observer=sink.append, allow_local_fallback=False)
+    if settings.ai_mode != 'local' and not has_item_fields(parsed.model_dump(exclude_unset=True)):
+        raise ValueError('item model returned no fields')
     return {
         'title': parsed.title,
         'category': parsed.category,
@@ -84,23 +88,31 @@ def concept_catalog(rows):
             'parent': ids.get(parent),
             'category': row.get('category'),
             'aliases': list(row.get('aliases', [])),
+            'specific_terms': list(row.get('specific_terms', [])),
         })
     return catalog
 
 
+@contextmanager
 def _concept_db(catalog):
     """Fresh in-memory catalog per sample so rows cannot leak into each other."""
     engine = create_engine('sqlite://', connect_args={'check_same_thread': False},
                            poolclass=StaticPool)
-    models.Base.metadata.create_all(engine)
-    db = sessionmaker(bind=engine)()
-    for row in catalog:
-        db.add(models.Concept(id=row['id'], name=row['name'], definition=row['definition'],
-                              parent_id=row['parent'], category=row['category'], source='fixture'))
-        for alias in row.get('aliases', []):
-            db.add(models.ConceptAlias(alias=alias.lower(), concept_id=row['id'], source='fixture'))
-    db.flush()
-    return db
+    try:
+        models.Base.metadata.create_all(engine)
+        with sessionmaker(bind=engine)() as db:
+            for row in catalog:
+                db.add(models.Concept(id=row['id'], name=row['name'], definition=row['definition'],
+                                      parent_id=row['parent'], category=row['category'], source='fixture'))
+                for alias in row.get('aliases', []):
+                    db.add(models.ConceptAlias(alias=alias.lower(), concept_id=row['id'], source='fixture'))
+                for term in row.get('specific_terms', []):
+                    db.add(models.ConceptAlias(alias=term.lower(), concept_id=row['id'],
+                                               source=concept_learning.concepts.SPECIFIC_SOURCE))
+            db.flush()
+            yield db
+    finally:
+        engine.dispose()
 
 
 def _family_names(plan, catalog):
@@ -111,19 +123,9 @@ def _family_names(plan, catalog):
     parents.update({concept_id: row['parent'] for concept_id, row in plan.new.items()})
     return [{'name': names.get(concept_id, concept_id),
              'parent': names.get(parents.get(concept_id)) if parents.get(concept_id) else None,
-             'aliases': list(plan.aliases.get(concept_id, []))}
+             'aliases': list(plan.aliases.get(concept_id, [])),
+             'specific_terms': list(plan.specific_terms.get(concept_id, []))}
             for concept_id in plan.links]
-
-
-def _evidence_grounded(payload, item):
-    text = ' '.join(filter(None, [item.title, item.description, *(item.tags or [])])).lower()
-    if not isinstance(payload, dict):
-        return False
-    assignments = payload.get('assignments')
-    if not isinstance(assignments, list) or not assignments:
-        return True
-    return all(isinstance(entry, dict) and str(entry.get('evidence') or '').strip()
-               and str(entry['evidence']).strip().lower() in text for entry in assignments)
 
 
 def run_concept(input, settings, sink):
@@ -133,27 +135,24 @@ def run_concept(input, settings, sink):
                            tags=list(input['item'].get('tags') or []),
                            category=input['item'].get('category'))
     catalog = concept_catalog(input.get('catalog', []))
-    db = _concept_db(catalog)
     payload = concept_learning.propose(item, catalog, settings, observer=sink.append)
     try:
-        concept_learning.Proposal.model_validate(payload)
-        schema_valid = True
-    except (ValueError, TypeError):
-        schema_valid = False
-    grounded = _evidence_grounded(payload, item)
-    try:
-        plan = concept_learning.validate(db, item, payload)
-    except concept_learning.Rejected as error:
-        return {'decision': 'reject', 'reason': error.reason, 'families': [], 'aliases': [],
-                'evidence_grounded': grounded, 'schema_valid': schema_valid}
+        proposal = concept_learning.Proposal.model_validate(payload)
     except (ValueError, TypeError):
         return {'decision': 'reject', 'reason': 'invalid_schema', 'families': [], 'aliases': [],
-                'evidence_grounded': grounded, 'schema_valid': schema_valid}
+                'evidence_grounded': False, 'schema_valid': False}
+    grounded = all(concept_learning.has_evidence(item, a.evidence) for a in proposal.assignments)
+    with _concept_db(catalog) as db:
+        try:
+            plan = concept_learning.validate(db, item, proposal)
+        except concept_learning.Rejected as error:
+            return {'decision': 'reject', 'reason': error.reason, 'families': [], 'aliases': [],
+                    'evidence_grounded': grounded, 'schema_valid': True}
     families = _family_names(plan, catalog)
     return {'decision': 'apply', 'reason': 'learned' if plan.links else 'no_family',
             'families': families,
             'aliases': [alias for family in families for alias in family['aliases']],
-            'evidence_grounded': grounded, 'schema_valid': schema_valid}
+            'evidence_grounded': grounded, 'schema_valid': True}
 
 
 def render_image(spec):
@@ -210,41 +209,10 @@ def run_vision(specs, note, settings, sink):
     return result.model_dump(mode='json')
 
 
-def _normalized(text):
-    return services.normalize(text)
-
-
-def lexical_rank(parsed, excluded, pool, k=10):
-    """Retrieval-stage ranking with the same alias table as production."""
-    keywords = [_normalized(word) for word in parsed.get('keywords', []) if word.strip()]
-    excluded = [_normalized(word) for word in excluded if word.strip()]
-    ranked = []
-    for item in pool:
-        text = _normalized(' '.join([item['title'], item['description'], *item.get('tags', [])]))
-        if any(term and services.tokens_contain(text, term) for term in excluded):
-            continue
-        if parsed.get('category') and item['category'] != parsed['category']:
-            continue
-        if parsed.get('max_price') is not None and item['price'] > parsed['max_price']:
-            continue
-        if parsed.get('campus') not in (None, '不限校区') and item['campus'] not in (parsed['campus'], '不限校区'):
-            continue
-        if parsed.get('condition_grade'):
-            order = ['全新', '95新', '9成新', '8成新', '基本可用']
-            if order.index(item['condition_grade']) > order.index(parsed['condition_grade']):
-                continue
-        score = sum(services.tokens_contain(text, term) for term in keywords) / len(keywords) if keywords else 0.0
-        if score > 0:
-            ranked.append((item['id'], score, item['price']))
-    ranked.sort(key=lambda row: (-row[1], row[2], row[0]))
-    return [row[0] for row in ranked[:k]]
-
-
 def run_recall(row, pool, sink):
-    parsed = row['parsed']
-    ranked = lexical_rank(parsed, parsed.get('excluded_keywords', []), pool)
-    sink.append({'node': 'recall', 'model': 'lexical-alias', 'ranked': len(ranked)})
-    return {'ranked': ranked}
+    from .recall_adapter import inventory
+    with inventory(pool) as retrieve:
+        return retrieve(row, sink)
 
 
 def pool_categories(pool):
