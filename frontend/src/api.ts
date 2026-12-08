@@ -12,6 +12,7 @@ export type User = {
   avatar_color?: "sage" | "blue" | "peach" | "lavender";
 };
 export type Item = {
+  search_tier?: "exact" | "possible" | "related";
   id: string;
   title: string;
   description: string;

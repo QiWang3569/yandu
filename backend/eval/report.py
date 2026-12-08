@@ -3,7 +3,12 @@ import csv
 import json
 from pathlib import Path
 
-from . import metrics
+from . import recall_rubric
+from . import timing
+from . import costs
+from . import review_rubric
+from . import text_rubric
+from . import concept_rubric, metrics, vision_rubric
 
 
 def _fmt(value):
@@ -19,7 +24,9 @@ def write_report(out_dir, manifest, runs, checks):
     out_dir.mkdir(parents=True, exist_ok=True)
     (out_dir / 'manifest.json').write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding='utf-8')
     (out_dir / 'results.json').write_text(
-        json.dumps({'manifest': manifest, 'runs': runs, 'checks': checks}, ensure_ascii=False, indent=2),
+        json.dumps({'manifest': manifest, 'runs': runs, 'checks': checks,
+                    'timing_by_candidate': timing.by_candidate(runs),
+                    'usage_by_candidate': costs.by_candidate(runs)}, ensure_ascii=False, indent=2),
         encoding='utf-8')
     with (out_dir / 'results.csv').open('w', encoding='utf-8', newline='') as handle:
         writer = csv.writer(handle)
@@ -36,10 +43,15 @@ def write_report(out_dir, manifest, runs, checks):
 
 def render_summary(manifest, runs, checks):
     lines = ['# AI pipeline evaluation summary', '']
+    if manifest.get('dataset_purpose') == 'regression_only':
+        lines.append('Regression only. Both partitions reuse previously inspected examples. '
+                     'The split named `sealed_test` is exposed and unsuitable for independent model selection.')
+        lines.append('')
     lines.append(f"- dataset version: `{manifest.get('dataset_version')}`")
     lines.append(f"- dataset verified: `{manifest.get('dataset_verified')}`")
     lines.append(f"- git sha: `{manifest.get('git_sha')}`")
-    lines.append(f"- mode: `{'fixture' if manifest.get('fixture') else 'real'}`")
+    mode = 'offline' if manifest.get('offline') else ('fixture' if manifest.get('fixture') else 'real')
+    lines.append(f"- mode: `{mode}`")
     lines.append(f"- generated at: `{manifest.get('generated_at')}`")
     lines.append(f"- prompt versions: `{json.dumps(manifest.get('prompt_versions'), ensure_ascii=False)}`")
     lines.append('')
@@ -59,6 +71,28 @@ def render_summary(manifest, runs, checks):
                 lines.append(f"| {candidate} | {node} | {run['split']} | {name} | {_fmt(entry['value'])} | "
                              f"{rule_text} | {_fmt(entry['pass'])} |")
     lines.append('')
+    recall_runs = [run for run in runs if run['node'] == '2.3'
+                   and 'positive_query_count' in run.get('metrics', {})]
+    if recall_runs:
+        lines.append('## Recall diagnostics')
+        lines.append('')
+        lines.append('Recall@10 averages queries with positive labels. No-match accuracy requires a '
+                     'successful empty result on a query with no labeled positives. Returned precision '
+                     'counts relevant items divided by all returned items in the top ten across queries. '
+                     'The additional diagnostics have no pass threshold.')
+        lines.append('')
+        lines.append('| candidate | split | positive queries | Recall@10 | no-match queries | '
+                     'no-match accuracy | returned precision |')
+        lines.append('|---|---|---:|---:|---:|---:|---:|')
+        for run in recall_runs:
+            values = [run['metrics'].get(key) for key in (
+                'positive_query_count', 'recall_at_10', 'no_match_query_count',
+                'no_match_accuracy', 'returned_precision_at_10',
+            )]
+            lines.append(f"| {run['candidate']} | {run['split']} | " + ' | '.join(map(_fmt, values)) + ' |')
+        lines.append('')
+    lines.extend(review_rubric.summary_lines(runs, _fmt))
+    lines.extend(_retrieval_summary(runs))
     lines.append('## Usage')
     lines.append('')
     lines.append('| candidate | node | samples | calls | input tokens | output tokens | failures |')
@@ -67,8 +101,10 @@ def render_summary(manifest, runs, checks):
         for node, run in node_runs.items():
             usage = run['usage']
             lines.append(f"| {candidate} | {node} | {len(run['samples'])} | {usage['calls']} | "
-                         f"{usage['input_tokens']} | {usage['output_tokens']} | {usage['failures']} |")
+                         f"{_fmt(usage['input_tokens'])} | {_fmt(usage['output_tokens'])} | {usage['failures']} |")
     lines.append('')
+    lines.extend(timing.summary_lines(runs))
+    lines.extend(costs.summary_lines(runs))
     lines.append('## Failure samples')
     lines.append('')
     failures = [(run['candidate'], run['node'], sample) for run in runs for sample in run['samples'] if not sample['ok']]
@@ -81,6 +117,65 @@ def render_summary(manifest, runs, checks):
             lines.append(f"| {candidate} | {node} | {sample['id']} | {sample['error']} |")
     lines.append('')
     return '\n'.join(lines)
+
+
+def _retrieval_summary(runs):
+    sections = []
+    for run in runs:
+        m = run.get('metrics', {})
+        if run['node'] != '2.3' or 'display_answer_recall' not in m:
+            continue
+        sections.extend([
+            f"## Application retrieval on {run['split']}", '',
+            'Smart search uses frozen parsed intents and all result pages in recommended order. '
+            'The buyer path stops at ten candidates before review. Both use local keyword retrieval, '
+            'legacy aliases, an empty learned catalog and a private synthetic SQLite inventory with equal timestamps. '
+            'This excludes parsing, vector search, model review, notifications, the browser and production traffic.', '',
+            f"The provisional AI labels include {m['strict_pair_count']} strict pairs across "
+            f"{m['strict_query_count']} queries and {m['possible_pair_count']} possible answers across "
+            f"{m['possible_query_count']} queries. Human adjudication is pending. "
+            'Secondary suggestions such as accessories may remain in the results. '
+            'Unjudged pairs have unknown relevance. A query with no strict label can still have useful results.', '',
+            'Each recall averages only queries with an applicable positive label. Failed queries contribute zero '
+            'when they have such labels. The combined recall covers strict and possible answers. '
+            'Head precision pools judged items in the first three positions, alongside the fraction judged. '
+            'This limits precision conclusions to the judged items.', '',
+            '| Metric | Smart search | Buyer candidates |', '|---|---:|---:|',
+        ])
+        for key, label in [
+            ('recall_at_10', 'Strict recall@10'),
+            ('strict_mrr_at_10', 'Strict MRR@10'),
+            ('strict_recall', 'Strict recall'),
+            ('possible_recall', 'Possible answer recall'),
+            ('answer_recall', 'Combined recall'),
+            ('missed_strict_count', 'Missing strict pairs'),
+            ('missed_possible_count', 'Missing possible pairs'),
+            ('strict_judged_precision_at_3', 'Strict precision among judged top 3'),
+            ('answer_judged_precision_at_3', 'Combined precision among judged top 3'),
+            ('judged_fraction_at_3', 'Fraction judged in top 3'),
+            ('forbidden_count', 'Known conflicts'),
+            ('unjudged_count', 'Unjudged pairs returned'),
+            ('returned_count', 'Pairs returned'),
+        ]:
+            smart = key if key == 'recall_at_10' else f'display_{key}'
+            sections.append(f"| {label} | {_fmt(m[smart])} | {_fmt(m[f'buyer_{key}'])} |")
+        sections.extend([
+            '',
+            f"Smart search assigned the exact tier to {m['display_exact_count']} pairs, including "
+            f"{m['display_weak_as_exact_count']} labeled possible or secondary and "
+            f"{m['display_unjudged_as_exact_count']} unjudged.", '',
+        ])
+        records = [(s['id'], s.get('diagnostics', {})) for s in run['samples']]
+        if any(any(d.values()) for _, d in records):
+            sections.extend(['| Case | Risks | Unjudged in search | Unjudged for buyer |',
+                             '|---|---|---|---|'])
+            for sample_id, d in records:
+                if any(d.values()):
+                    vals = [', '.join(d.get(k, [])) or '—'
+                            for k in ('risks', 'display_unjudged', 'buyer_unjudged')]
+                    sections.append(f"| {sample_id} | " + ' | '.join(vals) + ' |')
+            sections.append('')
+    return sections
 
 
 def _short(value, limit=90):
@@ -122,6 +217,8 @@ def _verdict(node, row, sample):
     gold, out = row.get('gold') or {}, sample.get('output') or {}
     diff = []
     if node == '1.1':
+        if row.get('rubric') == text_rubric.ITEM_VERSION and not text_rubric.has_item_fields(out):
+            return False, ['empty_output']
         for field in ('category', 'price', 'campus', 'condition_grade'):
             left, right = gold.get(field), out.get(field)
             if field == 'price':
@@ -145,8 +242,26 @@ def _verdict(node, row, sample):
                 left, right = _number(left), _number(right)
             if left != right:
                 diff.append(field)
+        if text_rubric.strict_intent(row):
+            for field in ('keywords', 'excluded_keywords', 'preferences'):
+                if set(gold.get(field, [])) != set(text_rubric.intent_terms(row, out, field)):
+                    diff.append(field)
+            if not metrics.clarification_matches(gold, out):
+                diff.append('clarification')
         if metrics.quote_recall(gold.get('gold_quotes', []), out.get('quotes') or []) < 1:
             diff.append('quotes')
+    elif node == '2.3' and row.get('rubric') == recall_rubric.VERSION:
+        diff.extend(recall_rubric.differences(gold, out))
+    elif node == '2.3' and row.get('rubric') == 'recall-2':
+        ranked = metrics.recall_ranking(out)
+        if ranked is None:
+            diff.append('invalid_ranking')
+        elif not gold['relevant'] and ranked:
+            diff.append('unexpected_results')
+        else:
+            missing = sorted(set(gold['relevant']) - set(ranked[:10]))
+            if missing:
+                diff.append('missing:' + ','.join(missing))
     elif node == '2.4':
         if gold.get('verdict') != out.get('verdict'):
             diff.append('verdict')
@@ -157,6 +272,26 @@ def _verdict(node, row, sample):
             diff.append('grounding')
         if gold.get('verdict') == 'NO_MATCH' and out.get('verdict') == 'MATCH':
             diff.append('exclusion_false_accept')
+        if row.get('rubric') == review_rubric.VERSION:
+            diff.extend(label for label, active in review_rubric.flags(row, sample).items() if active)
+    elif node == '1.4' and row.get('rubric') in concept_rubric.SUPPORTED:
+        for key in ('schema_valid', 'evidence_grounded'):
+            if out.get(key) is not True:
+                diff.append(key)
+        for key in ('decision', 'reason'):
+            if out.get(key) != gold[key]:
+                diff.append(key)
+        links, aliases = concept_rubric.facts(row, gold['families'])
+        found_links, found_aliases = concept_rubric.facts(row, out.get('families') or [])
+        if links != found_links:
+            diff.append('family_or_parent')
+        if aliases != found_aliases:
+            diff.append('new_alias_or_owner')
+        if row.get('rubric') == concept_rubric.VERSION:
+            expected = concept_rubric.specific_facts(row, gold['families'])
+            predicted = concept_rubric.specific_facts(row, out.get('families') or [])
+            if expected != predicted:
+                diff.append('specific_term_or_owner')
     elif node == '1.4':
         decision = out.get('decision')
         if decision != gold.get('decision'):
@@ -199,6 +334,10 @@ def case_rows(run, rows):
             'differences': differences,
             'correct': correct,
         })
+        if run['node'] == '1.2' and row.get('rubric') == vision_rubric.VERSION:
+            hit = vision_rubric.title_hit(row, sample.get('output'))
+            cases[-1]['title_keyword_hit'] = (bool(sample.get('ok')) and hit) if hit is not None else None
+            cases[-1]['disputed_field'] = row.get('disputed_field')
     return cases
 
 
@@ -214,6 +353,13 @@ def render_cases(cases):
     lines.append('')
     lines.append(f"正确 {len(correct)} 条：{', '.join(correct) or '无'}；"
                  f"错误 {len(wrong)} 条：{', '.join(wrong) or '无'}")
+    if any('title_keyword_hit' in case for case in cases):
+        missed = [case['id'] for case in cases if case.get('title_keyword_hit') is False]
+        lines.append(f"标题关键词未命中的样本为 {', '.join(missed) or '无'}。此项仅供诊断。")
+        for field, label in (('status', '状态'), ('category', '类别')):
+            disputed = [case['id'] for case in cases if case.get('disputed_field') == field]
+            if disputed:
+                lines.append(f"{', '.join(disputed)} 的{label}待人工确认，当前按暂定答案计分。")
     return '\n'.join(lines)
 
 

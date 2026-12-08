@@ -3,6 +3,7 @@
 The MVP runs one worker per process; use one server process until a distributed
 queue and multi-process migration coordination are introduced.
 """
+import logging
 import threading
 import re
 from datetime import timedelta
@@ -12,10 +13,20 @@ from sqlalchemy.exc import IntegrityError
 
 from .buyer_agent import Assessment, Evidence, ModelUnavailable, review_candidates
 from .models import Intent, Item, MatchJob, Notification, now
+from .exclusions import exclusion_evidence, required_conflict
 from .recall_telemetry import RecallRound, freeze_round, shadow_loop
 from .telemetry import experiment_variant, record_event
 from .search import item_snapshot, matches_hard_constraints, recall_candidates_for_intent
 from .services import embed, model_name, normalize, tokens_contain
+
+
+logger = logging.getLogger(__name__)
+
+
+def _error_code(error):
+    if isinstance(error, ModelUnavailable):
+        return error.code
+    return 'matching_error'
 
 
 def item_data(item):
@@ -39,26 +50,30 @@ def local_review(intent, item):
     evidence, questions = [], []
     verdict = 'MATCH'
     for term in intent['excluded_keywords']:
-        normalized = normalize(term)
-        # A negated exclusion is not positive evidence that the item has it.
-        positive = re.sub(r'(?:不是|并非|不属于|不含|没有|非|无)' + re.escape(normalized), '', text)
-        if tokens_contain(positive, normalized):
-            quote = next((s[:160] for s in source if term in s), None)
-            # Pick an exact slice even when the term occurs late in a long description.
-            if quote is None:
-                quote = source[0][:160]
-            return Assessment(item_id=item['id'], verdict='NO_MATCH', evidence=[Evidence(criterion=term, quote=quote)], questions=[])
-        if not tokens_contain(text, normalized):
+        status, quote = exclusion_evidence(term, source)
+        if status == 'present':
+            return Assessment(item_id=item['id'], verdict='NO_MATCH',
+                              evidence=[Evidence(criterion=term, quote=quote)], questions=[])
+        if status == 'unknown':
             verdict = 'UNCERTAIN'
             questions.append(f'请确认商品是否具有“{term}”这一不接受的特征？')
     for term in intent['keywords']:
-        normalized = normalize(term)
-        if re.search(r'(?:不是|并非|不支持|不具备|不含|没有|非|无|不)' + re.escape(normalized), text):
-            quote = next((s for s in source if tokens_contain(normalize(s), normalized)), source[0])
-            return Assessment(item_id=item['id'], verdict='NO_MATCH', evidence=[Evidence(criterion=term, quote=quote[:160])], questions=[])
-        if tokens_contain(text, normalized):
-            quote = next((s for s in source if tokens_contain(normalize(s), normalized)), '')
-            evidence.append(Evidence(criterion=term, quote=quote[:160]))
+        normalized = normalize(term).strip()
+        status, quote = exclusion_evidence(term, source)
+        conflict = required_conflict(term, source)
+        if conflict:
+            quote = conflict
+            return Assessment(item_id=item['id'], verdict='NO_MATCH',
+                              evidence=[Evidence(criterion=term, quote=quote)], questions=[])
+        if status != 'present':
+            quote = None
+        # Family synonyms may provide required evidence after normalization.
+        quote = next((s[:160] for s in source if tokens_contain(normalize(s), normalized)), quote)
+        if quote:
+            evidence.append(Evidence(criterion=term, quote=quote))
+        else:
+            verdict = 'UNCERTAIN'
+            questions.append(f'请确认商品是否满足“{term}”这一条件？')
     for term in intent['preferences']:
         normalized = normalize(term)
         if not tokens_contain(text, normalized) or re.search(r'(?:不是|并非|不支持|不具备|不含|没有|非|无|不)' + re.escape(normalized), text):
@@ -151,7 +166,7 @@ class MatchingRunner:
             # Do not persist HTTP response bodies, request data, secrets, or exception reprs.
             with self.lock, self.factory() as db:
                 job = db.get(MatchJob, job_id)
-                job.error_code = 'model_unavailable' if isinstance(error, ModelUnavailable) else 'matching_error'
+                job.error_code = _error_code(error)
                 job.status = 'FAILED' if job.attempts >= self.settings.match_attempts else 'PENDING'
                 job.available_at = now() + timedelta(seconds=min(60, 2 ** job.attempts))
                 db.commit()
@@ -203,7 +218,8 @@ class MatchingRunner:
                            else review_candidates(spec, inputs, self.settings))
             else:
                 reviews = [local_review(spec, i) for i, _ in candidates]
-        except Exception:
+        except Exception as error:
+            logger.warning('candidate_review_failed round_id=%s code=%s', batch_id, _error_code(error))
             with self.lock, self.factory.begin() as db:
                 db.get(RecallRound, batch_id).review_status = 'failed'
             raise

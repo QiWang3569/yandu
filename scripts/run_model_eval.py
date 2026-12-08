@@ -269,6 +269,7 @@ def parser():
     compare.add_argument('--baseline', required=True)
     compare.add_argument('--current', required=True)
     compare.add_argument('--output', required=True)
+    compare.add_argument('--tail-policy', help='Rescore both frozen search runs, also report original strict comparison')
     compare.add_argument('--fail-on-regression', action='store_true')
     return top
 
@@ -292,7 +293,7 @@ def main(argv=None):
         if args.command == 'run':
             return run(args)
         from evals.reporting import compare_runs
-        result = compare_runs(args.baseline, args.current, args.output)
+        result = compare_runs(args.baseline, args.current, args.output, tail_policy=args.tail_policy)
         print(json.dumps(result, ensure_ascii=False, indent=2))
         return 1 if args.fail_on_regression and result.get('has_regressions') else 0
     except (ValueError, OSError) as exc:

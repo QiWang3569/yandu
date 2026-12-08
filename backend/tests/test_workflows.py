@@ -2,11 +2,11 @@ from datetime import timedelta
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import select
+from sqlalchemy import create_engine, select
 
 from app.config import Settings
 from app.main import create_app
-from app.models import ActionLog, Intent, Item, Notification, now
+from app.models import ActionLog, Intent, Item, Notification, Upload, now
 from app.services import parse_local
 from conftest import intent, login, photo, publish
 
@@ -153,6 +153,30 @@ def test_report_requires_admin_confirmation_and_writes_audit_log(client, app):
     assert client.get('/api/v1/items/sample-1').json()['status'] == 'ACTIVE'
     actions = [l['action'] for l in client.get('/api/v1/admin/logs').json()]
     assert 'admin.hide' in actions and 'admin.restore' in actions
+
+
+def test_upload_time_is_recorded_only_for_new_uploads(tmp_path):
+    settings = Settings(database_url=f'sqlite:///{tmp_path / "legacy.db"}', data_dir=tmp_path,
+                        demo_mode=True, ai_mode='local')
+    engine = create_engine(settings.database_url)
+    with engine.begin() as conn:
+        conn.exec_driver_sql('CREATE TABLE uploads (path VARCHAR(100) PRIMARY KEY, user_id VARCHAR(36) NOT NULL)')
+        conn.exec_driver_sql("INSERT INTO uploads VALUES ('/uploads/old.jpg', 'demo-buyer')")
+    engine.dispose()
+    app = create_app(settings)
+    with TestClient(app) as client:
+        login(client)
+        before = now()
+        new_path = photo(client)
+        after = now()
+        with app.state.session_factory() as db:
+            recorded = db.get(Upload, new_path).uploaded_at
+            assert before <= recorded <= after
+    app = create_app(settings)
+    with TestClient(app), app.state.session_factory() as db:
+        old = db.get(Upload, '/uploads/old.jpg')
+        assert old.user_id == 'demo-buyer' and old.uploaded_at is None
+        assert db.get(Upload, new_path).uploaded_at == recorded
 
 
 def test_upload_checks_content_and_ownership_and_price_validation(client):

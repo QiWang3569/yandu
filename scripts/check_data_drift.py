@@ -17,7 +17,7 @@ from sqlalchemy.orm import Session
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'backend'))
 
-from app import batch_metrics, draft_metrics
+from app import batch_metrics, draft_metrics, recall_telemetry
 from app.models import Item
 from app.schemas import CATEGORIES
 
@@ -37,6 +37,9 @@ def observations(db, start, end):
             result[(row['metric'], row['variant'])] = (row['numerator'], row['denominator'])
     for row in batch_metrics.summary(db, start, end, include_demo=False):
         if row['unit'] == '%':
+            result[(row['metric'], row['variant'])] = (row['numerator'], row['denominator'])
+    for row in recall_telemetry.summary(db, start, end, include_demo=False):
+        if row['metric'] == '已选商品中未进入候选的占比' and row['variant'] == '线上全部可核配对':
             result[(row['metric'], row['variant'])] = (row['numerator'], row['denominator'])
     return result
 

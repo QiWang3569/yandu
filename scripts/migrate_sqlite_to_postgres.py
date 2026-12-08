@@ -18,6 +18,7 @@ sys.path.insert(0, str(ROOT / 'backend'))
 
 from app.config import Settings  # noqa: E402
 from app.database import prepare_database  # noqa: E402
+from app.migrations import session_timestamps  # noqa: E402
 from app.models import Base  # noqa: E402
 
 
@@ -75,6 +76,8 @@ def migrate(source: Path, target_url: str) -> tuple[Path, dict[str, int]]:
                     row_keys = set(row)
                     if not row_keys <= names:
                         raise ValueError(f'{target_table.name} has columns absent from the current model')
+                    if target_table.name == 'login_sessions':
+                        row.update(session_timestamps(row))
                     if target_table.name in {'items', 'buyer_intents'}:
                         vector = row.get('embedding')
                         if vector is not None and (not isinstance(vector, list) or len(vector) != 1536):

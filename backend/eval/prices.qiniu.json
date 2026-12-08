@@ -1,0 +1,37 @@
+{
+  "as_of": "2026-12-05",
+  "currency": "CNY",
+  "unit_tokens": 1000,
+  "models": {
+    "qwen/qwen3.8-flash-next": {
+      "source": "https://www.qiniu.com/ai/model/qwen/qwen3.8-flash-next",
+      "tiers": [{"through": null, "input": 0.001, "cache": 0.0001, "output": 0.003, "create": 0.00125}]
+    },
+    "qwen/qwen3.7-flash": {
+      "source": "https://www.qiniu.com/ai/model/qwen/qwen3.7-flash",
+      "tiers": [
+        {"through": 32000, "input": 0.0002, "cache": 0.00004, "output": 0.0008},
+        {"through": 256000, "input": 0.0006, "cache": 0.00012, "output": 0.0024},
+        {"through": null, "input": 0.0012, "cache": 0.00024, "output": 0.0048}
+      ]
+    },
+    "deepseek/deepseek-v4.1-flash": {
+      "source": "https://www.qiniu.com/ai/model/deepseek/deepseek-v4.1-flash",
+      "schedule_source": "https://news.qiniu.com/articles/deepseek-flash-api-pricing",
+      "off_peak_factor": 0.5,
+      "tiers": [{"through": null, "input": 0.002, "cache": 0.00004, "output": 0.008}]
+    },
+    "moonshotai/kimi-k3.1-pro": {
+      "source": "https://www.qiniu.com/ai/model/moonshotai/kimi-k3.1-pro",
+      "tiers": [{"through": null, "input": 0.013, "cache": 0.0013, "output": 0.068, "create": 0.013, "create_1h": 0.026}]
+    },
+    "z-ai/glm-5.4": {
+      "source": "https://www.qiniu.com/ai/model/z-ai/glm-5.4",
+      "tiers": [{"through": null, "input": 0.008, "cache": 0.002, "output": 0.028}]
+    },
+    "minimax/minimax-m4": {
+      "source": "https://www.qiniu.com/ai/model/minimax/minimax-m4",
+      "tiers": [{"through": null, "input": 0.005, "cache": 0.0003, "output": 0.02}]
+    }
+  }
+}

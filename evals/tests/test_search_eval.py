@@ -293,3 +293,58 @@ def test_benchmark_has_seven_base_slices_and_independent_draft_labels():
     assert len(catalog['items'])==52 and len(relations)==12
     assert all(c['split']=='dev' and c['label_status']=='draft' for c in cases)
     validate_policy(read_json(ROOT/'evals/selection_policy.search.json'))
+
+
+def test_tail_rule_preserves_original_positions_and_all_other_checks():
+    from evals.search_eval import score_search
+
+    case = read_json(BENCHMARK / 'cases/search-ambiguity-08.json')
+    assert set(case['expected']['relevant_item_ids']) == {'b01', 'b03'}
+
+    def scores(ids):
+        out = {'parsed': {**case['expected']['oracle_intent'], 'around_price': False},
+               'ranked_item_ids': ids, 'total': len(ids)}
+        old = score_case(case, out)
+        new = score_search(case, out, None, score_case, allowed_tail=['b05'])
+        assert new['checks'][:-1] == old['checks'][:-1]
+        for metric in ('mrr', 'ap_at_5', 'recall_at_10'):
+            assert new['metrics'][metric] == old['metrics'][metric]
+        return old['passed'], new['passed']
+
+    assert scores(['b03', 'b01']) == (True, True)
+    assert scores(['b03', 'b01', 'b05']) == (False, True)
+    for ids in (['b03', 'b05'], ['b03', 'b05', 'b01'], ['b03', 'b01', 'b04'],
+                ['b03', 'b01', 'b05', 'b04'], ['b03', 'b01', 'b05', 'b05']):
+        assert scores(ids) == (False, False)
+    case['expected']['relevant_item_ids'] = []
+    assert scores(['b05']) == (False, False)
+
+
+def test_tail_comparison_rescores_complete_snapshots_and_keeps_strict_report(tmp_path):
+    from evals.common import read_records
+
+    baseline = ROOT / 'evals/baselines/search-v1.3'
+    current, report = tmp_path/'current', tmp_path/'new-score'
+    policy = ROOT/'evals/tail_policy.search.v1.json'
+    current.mkdir()
+    cases = read_json(baseline/'cases.json')
+    write_json(current/'cases.json', cases)
+    write_json(current/'manifest.json', read_json(baseline/'manifest.json'))
+    rows = read_records(baseline/'records.jsonl')
+    row = next(r for r in rows if r['case_id'] == 'search-core-02' and r['model'] == 'oracle')
+    assert row['score']['passed']
+    row['output'].update(ranked_item_ids=['b01', 'b05'], total=2)
+    row['score'] = score_case(next(c for c in cases if c['id'] == row['case_id']), row['output'])
+    (current/'records.jsonl').write_text(''.join(json.dumps(r)+'\n' for r in rows), encoding='utf-8')
+    result = compare_runs(baseline, current, report, tail_policy=policy)
+    assert not result['has_regressions']
+    assert result['comparable_record_count'] == len(rows) == 480
+    tail = result['tail_comparison']
+    assert tail['strict_has_regressions']
+    assert len(tail['baseline_admitted_tails']) > 0
+    assert len(tail['current_admitted_tails']) == len(tail['baseline_admitted_tails']) + 1
+    strict = read_json(report/'strict/comparison.json')
+    assert strict == compare_runs(baseline, current, tmp_path/'original-score')
+    write_json(current/'cases.json', cases[1:])
+    with pytest.raises(ValueError, match='dataset_hash'):
+        compare_runs(baseline, current, report, tail_policy=policy)

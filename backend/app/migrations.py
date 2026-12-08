@@ -1,29 +1,73 @@
 """Idempotent upgrades for the existing SQLite/PostgreSQL database."""
 from datetime import timedelta
-from sqlalchemy import inspect, text, select, update, or_
+
+from sqlalchemy import MetaData, Table, inspect, text, select, update, or_
 from sqlalchemy.schema import CreateTable
 
 from .models import Base, Wanted, LoginSession
 
 
+def session_timestamps(row):
+    """Recover missing times using the original fixed one-day session lifetime."""
+    created = row.get('created_at') or row['expires_at'] - timedelta(days=1)
+    return {'created_at': created, 'refreshed_at': row.get('refreshed_at') or created}
+
+
+def _begin_sqlite_ddl(conn):
+    # sqlite3 in legacy transaction mode does not begin a transaction on DDL.
+    if conn.dialect.name == 'sqlite' and not conn.connection.driver_connection.in_transaction:
+        conn.exec_driver_sql('BEGIN IMMEDIATE')
+
+
+def _require_sqlite_session_times(conn):
+    # SQLite needs a table rebuild to add NOT NULL. No project table references
+    # login_sessions. Reflect the original so its other columns and keys survive.
+    sessions = Table('login_sessions', MetaData(), autoload_with=conn)
+    replacement = sessions.to_metadata(sessions.metadata, name='login_sessions_upgrade')
+    replacement.c.created_at.nullable = False
+    replacement.c.refreshed_at.nullable = False
+    objects = conn.exec_driver_sql(
+        "SELECT sql FROM sqlite_master WHERE tbl_name='login_sessions' "
+        "AND type IN ('index', 'trigger') AND sql IS NOT NULL"
+    ).scalars().all()
+    conn.execute(CreateTable(replacement))
+    conn.execute(replacement.insert().from_select(sessions.c.keys(), select(sessions)))
+    sessions.drop(conn)
+    conn.exec_driver_sql('ALTER TABLE login_sessions_upgrade RENAME TO login_sessions')
+    for statement in objects:
+        conn.exec_driver_sql(statement)
+
+
 def upgrade_login_sessions(engine):
     with engine.begin() as conn:
-        columns = {c['name'] for c in inspect(conn).get_columns('login_sessions')}
-        for name in ('created_at', 'refreshed_at'):
-            if name not in columns:
+        _begin_sqlite_ddl(conn)
+        columns = {c['name']: c for c in inspect(conn).get_columns('login_sessions')}
+        timestamps = ('created_at', 'refreshed_at')
+        if all(name in columns and not columns[name]['nullable'] for name in timestamps):
+            return
+        if conn.dialect.name == 'postgresql':
+            # Hold the DDL lock through the backfill and constraint change.
+            conn.exec_driver_sql('ALTER TABLE login_sessions ADD COLUMN IF NOT EXISTS created_at TIMESTAMP, '
+                                 'ADD COLUMN IF NOT EXISTS refreshed_at TIMESTAMP')
+        else:
+            for name in timestamps:
+                if name in columns:
+                    continue
                 conn.execute(text(f'ALTER TABLE login_sessions ADD COLUMN {name} TIMESTAMP'))
-        # Old sessions had a fixed one-day lifetime. Preserve their expiry;
-        # an expired session must never regain access during migration.
         table = LoginSession.__table__
         rows = conn.execute(select(table).where(or_(table.c.created_at.is_(None), table.c.refreshed_at.is_(None)))).mappings().all()
         for row in rows:
-            created = row['created_at'] or row['expires_at'] - timedelta(days=1)
-            conn.execute(update(table).where(table.c.token_hash == row['token_hash']).values(
-                created_at=created, refreshed_at=row['refreshed_at'] or created))
+            conn.execute(update(table).where(table.c.token_hash == row['token_hash']).values(**session_timestamps(row)))
+        if conn.dialect.name == 'postgresql':
+            conn.exec_driver_sql('ALTER TABLE login_sessions ALTER COLUMN created_at SET NOT NULL, '
+                                 'ALTER COLUMN refreshed_at SET NOT NULL')
+        else:
+            _require_sqlite_session_times(conn)
 
 
 def upgrade_buyer_agent(engine):
     additions = {
+        'uploads': {'uploaded_at': 'DATETIME' if engine.dialect.name == 'sqlite' else 'TIMESTAMP'},
         'users': {'email': 'VARCHAR(254)', 'password_hash': 'VARCHAR(255)',
                   'email_notifications': 'BOOLEAN NOT NULL DEFAULT FALSE',
                   'bio': "VARCHAR(160) NOT NULL DEFAULT ''",
@@ -44,12 +88,14 @@ def upgrade_buyer_agent(engine):
                                 'review_mode': "VARCHAR(20) NOT NULL DEFAULT 'local'"},
     }
     with engine.begin() as conn:
+        _begin_sqlite_ddl(conn)
+        if_missing = 'IF NOT EXISTS ' if conn.dialect.name == 'postgresql' else ''
         inspector = inspect(conn)
         for table, fields in additions.items():
             existing = {c['name'] for c in inspector.get_columns(table)}
             for name, ddl in fields.items():
                 if name not in existing:
-                    conn.execute(text(f'ALTER TABLE {table} ADD COLUMN {name} {ddl}'))
+                    conn.execute(text(f'ALTER TABLE {table} ADD COLUMN {if_missing}{name} {ddl}'))
         conn.execute(text('CREATE UNIQUE INDEX IF NOT EXISTS uq_users_email ON users (email)'))
         # Change future inserts only. Existing preferences, including opt-outs,
         # must survive every subsequent application startup.

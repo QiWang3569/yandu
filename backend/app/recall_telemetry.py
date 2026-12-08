@@ -10,8 +10,8 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Mapped, defer, load_only, mapped_column
 
 from .models import ActionLog, Base, Intent, Item, MatchJob, Wanted, now, uid
-from .search import item_snapshot, matches_hard_constraints
-from .services import embed, keyword_coverage
+from .search import buyer_keyword_candidates, item_snapshot, matches_hard_constraints
+from .services import embed
 from .telemetry import metrics_actor_scope
 
 
@@ -81,7 +81,7 @@ def freeze_round(db, intent, spec, settings, scoped_item_id, excluded, candidate
         items = db.execute(query.add_columns(present))
     else:
         items = ((item, False) for item in db.scalars(query))
-    inventory, keyword_scores = [], []
+    inventory, keyword_items = [], []
     for item, has_vector in items:
         eligible = matches_hard_constraints(item, intent)
         snapshot = dict(item_snapshot(item), category=item.category, status=item.status, eligible=eligible,
@@ -90,9 +90,9 @@ def freeze_round(db, intent, spec, settings, scoped_item_id, excluded, candidate
         if eligible and item.id not in excluded:
             if vector_live and (not has_vector or item.embedding_model != intent.embedding_model):
                 vectors_complete = False
-            score = keyword_coverage(intent.keywords, item)[1] if intent.keywords else 0.0
-            if score >= settings.threshold or settings.ai_mode == 'remote':
-                keyword_scores.append((snapshot, score))
+            if vector_live:
+                keyword_items.append(item)
+    keyword_scores = buyer_keyword_candidates(db, keyword_items, intent, settings) if vector_live else []
     served = [item['id'] for item, score in candidates]
     vector_ids = served if vector_live and vectors_complete else None
     if vector_ids is not None:

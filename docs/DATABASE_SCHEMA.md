@@ -1,6 +1,6 @@
 # 数据库字段字典
 
-从应用当前注册的 40 张表生成，共 289 个字段。外键列同时列出引用目标，复合主键的每个成员都标为 PK。数据库默认值和 ORM 默认值分列，字段校验及 JSON 内部结构见[数据契约](DATA_CONTRACTS.md)。
+从应用当前注册的 40 张表生成，共 290 个字段。外键列同时列出引用目标，复合主键的每个成员都标为 PK。数据库默认值和 ORM 默认值分列，字段校验及 JSON 内部结构见[数据契约](DATA_CONTRACTS.md)。
 
 在仓库根目录运行 `python scripts/export_data_schema.py` 更新，`python scripts/export_data_schema.py --check` 检查字典是否与模型一致。生成过程仅载入模型定义，无需数据库连接。旧实例还应核对迁移版本。
 
@@ -460,6 +460,7 @@
 |---|---|---|---|---|---|---|
 | `path` | VARCHAR(200) | VARCHAR(200) | 否 | PK | — | — |
 | `user_id` | VARCHAR(36) | VARCHAR(36) | 否 | → `users.id` | — | — |
+| `uploaded_at` | TIMESTAMP WITHOUT TIME ZONE | DATETIME | 是 | — | — | — |
 
 ## user_blocks
 
