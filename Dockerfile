@@ -16,4 +16,4 @@ RUN mkdir -p /app/data/uploads && useradd --system --uid 10001 --home-dir /app y
     && chown -R yandu:yandu /app/data
 USER yandu
 EXPOSE 8000
-CMD ["python", "-m", "uvicorn", "app.main:app", "--app-dir", "backend", "--host", "0.0.0.0", "--port", "8000"]
+CMD ["python", "-m", "uvicorn", "app.main:app", "--app-dir", "backend", "--host", "0.0.0.0", "--port", "8000", "--limit-concurrency", "160"]
