@@ -1,14 +1,19 @@
+import anyio
 import hashlib
 import hmac
 import io
+import ipaddress
 import asyncio
 import logging
+import os
+import queue
 import re
 import secrets
 import smtplib
 import threading
 import time
 import warnings
+from collections import defaultdict
 from contextlib import asynccontextmanager
 from datetime import timedelta
 from pathlib import Path
@@ -19,6 +24,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from PIL import Image, UnidentifiedImageError
 from sqlalchemy import and_, case, create_engine, delete, distinct, event, func, or_, select, update
+from sqlalchemy.exc import TimeoutError as SQLAlchemyTimeoutError
 from sqlalchemy.orm import Session, sessionmaker
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from prometheus_fastapi_instrumentator import Instrumentator
@@ -59,6 +65,17 @@ from .services import (assess_report, embed, log, model_name, normalized_contain
 SESSION_IDLE = timedelta(days=7)
 SESSION_MAX_AGE = timedelta(days=30)
 SESSION_RENEW_INTERVAL = timedelta(hours=1)
+OVERLOAD_MESSAGE = '当前访问人数较多，系统正在全力处理，请稍候几秒后重试'
+
+
+class OverloadGuard:
+    """Tracks in-flight API requests to emit early load warnings and graceful 503 responses."""
+
+    def __init__(self, soft_limit: int, hard_limit: int):
+        self.soft_limit = soft_limit
+        self.hard_limit = hard_limit
+        self.in_flight = 0
+        self.shed_total = 0
 
 
 def iso(value):
@@ -68,6 +85,30 @@ def iso(value):
 def term_matches(term: str, text: str) -> bool:
     """Whether a normalized term appears as a token sequence in normalized item text."""
     return normalized_contains(term, text)
+
+
+_PROXY_NETS = (
+    ipaddress.ip_network('10.0.0.0/8'),
+    ipaddress.ip_network('172.16.0.0/12'),
+    ipaddress.ip_network('192.168.0.0/16'),
+    ipaddress.ip_network('fc00::/7'),
+)
+
+
+def client_ip(request: Request) -> str:
+    """Return real client IP, trusting X-Forwarded-For only from local/private reverse proxies."""
+    peer = request.client.host if request.client else 'unknown'
+    forwarded = request.headers.get('x-forwarded-for', '')
+    if forwarded:
+        try:
+            addr = ipaddress.ip_address(peer)
+            if addr.is_loopback or any(addr in net for net in _PROXY_NETS):
+                candidate = forwarded.split(',')[0].strip()
+                if candidate:
+                    return candidate
+        except ValueError:
+            pass
+    return peer
 
 
 class VisitorTracker:
@@ -100,13 +141,146 @@ class VisitorTracker:
 visitor_tracker = VisitorTracker()
 
 
+class VisitorEventWriter:
+    """Bounded async-safe background writer for visitor funnel events with overload shedding."""
+
+    def __init__(self, session_factory, maxsize: int = 2048, browse_ttl_seconds: int = 3600):
+        self.session_factory = session_factory
+        self._queue: queue.Queue[tuple[str, str]] = queue.Queue(maxsize=maxsize)
+        self._browse_ttl = browse_ttl_seconds
+        self._seen_lock = threading.Lock()
+        self._seen_browse: dict[str, float] = {}
+        self._stop = threading.Event()
+        self._thread: threading.Thread | None = None
+        self.dropped_total = 0
+
+    def start(self):
+        if self._thread is not None and self._thread.is_alive():
+            return
+        self._stop.clear()
+        self._thread = threading.Thread(target=self._run, name='yandu-visitor-writer', daemon=True)
+        self._thread.start()
+
+    def stop(self, timeout: float = 2.0):
+        self._stop.set()
+        if self._thread is not None:
+            self._thread.join(timeout=timeout)
+            self._thread = None
+
+    def enqueue(self, vid: str | None, event_type: str) -> bool:
+        if not vid:
+            return False
+        if event_type == 'BROWSE':
+            ts = time.monotonic()
+            with self._seen_lock:
+                prev = self._seen_browse.get(vid)
+                if prev is not None and (ts - prev) < self._browse_ttl:
+                    return False
+                if len(self._seen_browse) >= 50_000:
+                    cutoff = ts - self._browse_ttl
+                    self._seen_browse = {k: v for k, v in self._seen_browse.items() if v >= cutoff}
+                    if len(self._seen_browse) >= 50_000:
+                        self._seen_browse.clear()
+                self._seen_browse[vid] = ts
+        try:
+            self._queue.put_nowait((vid, event_type))
+            return True
+        except queue.Full:
+            # Overload degradation: shed non-critical telemetry instead of blocking core API traffic.
+            self.dropped_total += 1
+            return False
+
+    def _flush_batch(self, batch: list[tuple[str, str]]):
+        if not batch:
+            return
+        try:
+            with self.session_factory() as db:
+                for vid, event_type in batch:
+                    db.add(VisitorEvent(vid=vid, event_type=event_type))
+                db.commit()
+        except Exception as exc:
+            logging.getLogger('yandu').warning(f'Failed to flush visitor events: {exc}')
+
+    def _run(self):
+        while not self._stop.is_set() or not self._queue.empty():
+            batch: list[tuple[str, str]] = []
+            try:
+                item = self._queue.get(timeout=0.5)
+                batch.append(item)
+            except queue.Empty:
+                continue
+            while len(batch) < 64:
+                try:
+                    batch.append(self._queue.get_nowait())
+                except queue.Empty:
+                    break
+            self._flush_batch(batch)
+
+
 class ActiveUsersCollector:
     _is_yandu_collector = True
 
-    def __init__(self, session_factory, tracker: VisitorTracker | None = None, *, include_demo=False):
+    def __init__(
+        self,
+        session_factory,
+        tracker: VisitorTracker | None = None,
+        *,
+        include_demo=False,
+        writer: VisitorEventWriter | None = None,
+        overload_guard: OverloadGuard | None = None,
+        cache_ttl: float = 0.0,
+    ):
         self.session_factory = session_factory
         self.select_rows = business_select(include_demo)
         self.tracker = tracker or visitor_tracker
+        self.writer = writer
+        self.overload_guard = overload_guard
+        self.cache_ttl = cache_ttl
+        self._cache_lock = threading.Lock()
+        self._cached_at = 0.0
+        self._cached_snapshot = None
+
+    def _query_snapshot(self):
+        users_count = 0
+        sessions_count = 0
+        campus_rows = []
+        funnel_counts = {}
+        total_gmv_yuan = 0.0
+        first_inquiry_pct = 0.0
+        zombie_pct = 0.0
+        dwell_totals = []
+
+        try:
+            with self.session_factory() as db:
+                at = now()
+                users_count, sessions_count = session_counts(db, self.select_rows, at)
+                campus_rows = db.execute(
+                    self.select_rows(User.campus, func.count(User.id)).group_by(User.campus)
+                ).all()
+                funnel_rows = db.query(VisitorEvent.event_type, func.count(VisitorEvent.id)).group_by(VisitorEvent.event_type).all()
+                funnel_counts = {r[0]: r[1] for r in funnel_rows}
+                gmv_cents = db.scalar(self.select_rows(func.sum(Item.price_cents)).where(Item.status == 'SOLD')) or 0
+                total_gmv_yuan = round(gmv_cents / 100, 2)
+                first_inquiry_pct, _ = inquiry_metrics(db, self.select_rows, at)
+                _, zombie_pct = zombie_inventory(db, self.select_rows, at)
+                dwell_totals = db.execute(
+                    self.select_rows(PageDwellLog.page, func.sum(PageDwellLog.duration_seconds))
+                    .group_by(PageDwellLog.page)
+                ).all()
+        except Exception:
+            users_count = 0
+            sessions_count = 0
+
+        return (
+            users_count,
+            sessions_count,
+            campus_rows,
+            funnel_counts,
+            total_gmv_yuan,
+            first_inquiry_pct,
+            zombie_pct,
+            dwell_totals,
+        )
 
     def collect(self):
         gauge_users = GaugeMetricFamily('yandu_active_users', 'Current number of active logged-in users', labels=[])
@@ -120,46 +294,42 @@ class ActiveUsersCollector:
         gauge_zombie = GaugeMetricFamily('yandu_zombie_listing_rate_pct', 'Percentage of active items >14d with 0 inquiries', labels=[])
         gauge_dwell = GaugeMetricFamily('yandu_page_dwell_seconds_total', 'Total dwell time in seconds per page', labels=['page'])
         gauge_gmv = GaugeMetricFamily('yandu_total_gmv_yuan', 'Sum of listed prices in CNY for items currently marked sold', labels=[])
+        gauge_dropped = GaugeMetricFamily('yandu_visitor_events_dropped_total', 'Visitor events dropped due to overload queue saturation', labels=[])
+        gauge_shed = GaugeMetricFamily('yandu_overload_shed_total', 'Requests gracefully shed with friendly busy notice under overload', labels=[])
 
-        first_inquiry_pct = 0.0
-        zombie_pct = 0.0
-        total_gmv_yuan = 0.0
-        dwell_totals = []
+        if self.cache_ttl > 0:
+            with self._cache_lock:
+                ts = time.monotonic()
+                if self._cached_snapshot is None or (ts - self._cached_at) >= self.cache_ttl:
+                    self._cached_snapshot = self._query_snapshot()
+                    self._cached_at = ts
+                snapshot = self._cached_snapshot
+        else:
+            snapshot = self._query_snapshot()
 
-        try:
-            with self.session_factory() as db:
-                at = now()
-                users_count, sessions_count = session_counts(db, self.select_rows, at)
-                campus_rows = db.execute(
-                    self.select_rows(User.campus, func.count(User.id)).group_by(User.campus)
-                ).all()
-                for campus, count in campus_rows:
-                    gauge_total_users.add_metric([campus or 'unknown'], float(count))
-                    gauge_registrations.add_metric([campus or 'unknown'], float(count))
+        (
+            users_count,
+            sessions_count,
+            campus_rows,
+            funnel_counts,
+            total_gmv_yuan,
+            first_inquiry_pct,
+            zombie_pct,
+            dwell_totals,
+        ) = snapshot
 
-                funnel_rows = db.query(VisitorEvent.event_type, func.count(VisitorEvent.id)).group_by(VisitorEvent.event_type).all()
-                funnel_counts = {r[0]: r[1] for r in funnel_rows}
-                stage_map = [
-                    ('browse', 'BROWSE'),
-                    ('auth_prompt_hit', 'HIT_LOGIN_PROMPT'),
-                    ('send_code', 'SEND_CODE'),
-                    ('registered', 'REGISTERED')
-                ]
-                for stage_label, event_name in stage_map:
-                    gauge_funnel.add_metric([stage_label], float(funnel_counts.get(event_name, 0)))
+        for campus, count in campus_rows:
+            gauge_total_users.add_metric([campus or 'unknown'], float(count))
+            gauge_registrations.add_metric([campus or 'unknown'], float(count))
 
-                gmv_cents = db.scalar(self.select_rows(func.sum(Item.price_cents)).where(Item.status == 'SOLD')) or 0
-                total_gmv_yuan = round(gmv_cents / 100, 2)
-                first_inquiry_pct, _ = inquiry_metrics(db, self.select_rows, at)
-                _, zombie_pct = zombie_inventory(db, self.select_rows, at)
-                dwell_totals = db.execute(
-                    self.select_rows(PageDwellLog.page, func.sum(PageDwellLog.duration_seconds))
-                    .group_by(PageDwellLog.page)
-                ).all()
-
-        except Exception:
-            users_count = 0
-            sessions_count = 0
+        stage_map = [
+            ('browse', 'BROWSE'),
+            ('auth_prompt_hit', 'HIT_LOGIN_PROMPT'),
+            ('send_code', 'SEND_CODE'),
+            ('registered', 'REGISTERED'),
+        ]
+        for stage_label, event_name in stage_map:
+            gauge_funnel.add_metric([stage_label], float(funnel_counts.get(event_name, 0)))
 
         gauge_users.add_metric([], float(users_count))
         gauge_sessions.add_metric([], float(sessions_count))
@@ -169,6 +339,8 @@ class ActiveUsersCollector:
         gauge_first_inquiry.add_metric([], float(first_inquiry_pct))
         gauge_zombie.add_metric([], float(zombie_pct))
         gauge_gmv.add_metric([], float(total_gmv_yuan))
+        gauge_dropped.add_metric([], float(self.writer.dropped_total if self.writer else 0))
+        gauge_shed.add_metric([], float(self.overload_guard.shed_total if self.overload_guard else 0))
         for pg, sec in dwell_totals:
             gauge_dwell.add_metric([pg or 'unknown'], float(sec or 0))
 
@@ -182,6 +354,8 @@ class ActiveUsersCollector:
         yield gauge_first_inquiry
         yield gauge_zombie
         yield gauge_gmv
+        yield gauge_dropped
+        yield gauge_shed
         yield gauge_dwell
 
 
@@ -192,7 +366,13 @@ def create_app(settings: Settings | None = None):
     upload_dir.mkdir(exist_ok=True)
     chat_upload_dir = settings.data_dir / 'chat-uploads'
     chat_upload_dir.mkdir(exist_ok=True)
-    engine = create_engine(settings.database_url, connect_args={'check_same_thread': False, 'timeout': 30} if settings.database_url.startswith('sqlite') else {}, pool_pre_ping=True)
+    is_sqlite = settings.database_url.startswith('sqlite')
+    engine_kwargs = (
+        {'connect_args': {'check_same_thread': False, 'timeout': 30}}
+        if is_sqlite
+        else {'pool_size': 20, 'max_overflow': 20, 'pool_timeout': 15}
+    )
+    engine = create_engine(settings.database_url, pool_pre_ping=True, **engine_kwargs)
     if engine.dialect.name == 'sqlite':
         @event.listens_for(engine, 'connect')
         def sqlite_setup(connection, _):
@@ -200,12 +380,20 @@ def create_app(settings: Settings | None = None):
             connection.execute('PRAGMA journal_mode=WAL')
     factory = sessionmaker(engine, expire_on_commit=False)
     mutation_lock = threading.RLock()
+    upload_semaphore = threading.BoundedSemaphore(4)
+    kdf_semaphore = threading.BoundedSemaphore(2)
+    overload_guard = OverloadGuard(
+        soft_limit=int(os.getenv('OVERLOAD_SOFT_LIMIT', '70')),
+        hard_limit=int(os.getenv('OVERLOAD_HARD_LIMIT', '110')),
+    )
+    visitor_writer = VisitorEventWriter(factory)
     matching = MatchingRunner(factory, settings, mutation_lock)
     chat_email = ChatEmailRunner(factory, settings)
     concept_runner = ConceptRunner(factory, settings, mutation_lock)
 
     @asynccontextmanager
     async def lifespan(app):
+        anyio.to_thread.current_default_thread_limiter().total_tokens = 80
         prepare_database(engine)
         with factory() as db:
             concepts.configure(concepts.Catalog.load(db), legacy=settings.ai_mode == 'local')
@@ -225,6 +413,7 @@ def create_app(settings: Settings | None = None):
                 await asyncio.to_thread(prune_chat, factory, mutation_lock, settings.chat_retention_days)
         retention_task = asyncio.create_task(retention_loop())
         backfill_wanted(factory, matching, settings)
+        visitor_writer.start()
         matching.start()
         chat_email.start()
         concept_runner.start()
@@ -236,6 +425,7 @@ def create_app(settings: Settings | None = None):
                 await retention_task
             except asyncio.CancelledError:
                 pass
+            visitor_writer.stop()
             matching.stop()
             chat_email.stop()
             concept_runner.stop()
@@ -251,6 +441,43 @@ def create_app(settings: Settings | None = None):
     app.state.chat_email = chat_email
     app.state.concept_learning = concept_runner
     app.state.mutation_lock = mutation_lock
+    app.state.visitor_writer = visitor_writer
+    app.state.overload_guard = overload_guard
+
+    def busy_response(message: str = OVERLOAD_MESSAGE, retry_after: int = 3) -> JSONResponse:
+        return JSONResponse(
+            {'code': 'SERVICE_BUSY', 'detail': message, 'retry_after': retry_after},
+            status_code=503,
+            headers={
+                'Retry-After': str(retry_after),
+                'X-Yandu-Load-Notice': 'busy',
+                'Cache-Control': 'no-store',
+            },
+        )
+
+    @app.exception_handler(SQLAlchemyTimeoutError)
+    async def db_pool_timeout_handler(_request: Request, _exc: SQLAlchemyTimeoutError):
+        overload_guard.shed_total += 1
+        return busy_response()
+
+    @app.middleware('http')
+    async def overload_guard_middleware(request: Request, call_next):
+        path = request.url.path
+        if path in ('/api/v1/health', '/metrics') or not path.startswith('/api/'):
+            return await call_next(request)
+        if overload_guard.in_flight >= overload_guard.hard_limit:
+            overload_guard.shed_total += 1
+            return busy_response()
+        overload_guard.in_flight += 1
+        try:
+            response = await call_next(request)
+        finally:
+            overload_guard.in_flight -= 1
+        if overload_guard.in_flight >= overload_guard.soft_limit:
+            response.headers['X-Yandu-Load-Notice'] = 'high'
+            response.headers['Retry-After'] = '5'
+        return response
+
     if settings.app_env == 'production':
         from urllib.parse import urlparse
         allowed_hosts = [h for h in [urlparse(settings.origins[0]).hostname, 'app', 'localhost', '127.0.0.1'] if h]
@@ -258,7 +485,8 @@ def create_app(settings: Settings | None = None):
     app.add_middleware(CORSMiddleware, allow_origins=settings.origins, allow_credentials=True,
                        allow_methods=['GET', 'POST', 'PATCH', 'DELETE'], allow_headers=[
                            'Content-Type', 'X-Yandu-Attempt', 'X-Yandu-Confirmation', 'X-Yandu-Generation',
-                           'X-Yandu-Sources', 'X-Yandu-Blanks', 'X-Yandu-Preserved'])
+                           'X-Yandu-Sources', 'X-Yandu-Blanks', 'X-Yandu-Preserved'],
+                       expose_headers=['X-Yandu-Load-Notice', 'Retry-After'])
 
     Instrumentator(
         should_group_status_codes=False,
@@ -268,7 +496,19 @@ def create_app(settings: Settings | None = None):
     for collector in list(getattr(REGISTRY, '_collector_to_names', {}).keys()):
         if getattr(collector, '_is_yandu_collector', False):
             REGISTRY.unregister(collector)
-    REGISTRY.register(ActiveUsersCollector(factory, include_demo=settings.demo_mode))
+    metrics_cache_ttl = float(os.getenv('METRICS_CACHE_TTL_SECONDS', '0' if is_sqlite else '10'))
+    analytics_cache_ttl = float(os.getenv('ANALYTICS_CACHE_TTL_SECONDS', '0' if is_sqlite else '15'))
+    analytics_cache_lock = threading.Lock()
+    analytics_cache = {'at': 0.0, 'data': None}
+    REGISTRY.register(
+        ActiveUsersCollector(
+            factory,
+            include_demo=settings.demo_mode,
+            writer=visitor_writer,
+            overload_guard=overload_guard,
+            cache_ttl=metrics_cache_ttl,
+        )
+    )
     select_business = business_select(settings.demo_mode)
 
     @app.middleware('http')
@@ -286,26 +526,20 @@ def create_app(settings: Settings | None = None):
     def record_visitor_event(vid: str | None, event_type: str, session: Session | None = None):
         if not vid:
             return
-        def _execute(db_session):
+        if session is None:
+            visitor_writer.enqueue(vid, event_type)
+            return
+        try:
             if event_type == 'BROWSE':
                 one_hour_ago = now() - timedelta(hours=1)
-                existing = db_session.scalar(
+                existing = session.scalar(
                     select(VisitorEvent.id)
                     .where(VisitorEvent.vid == vid, VisitorEvent.event_type == 'BROWSE', VisitorEvent.created_at >= one_hour_ago)
                     .limit(1)
                 )
                 if existing:
                     return
-            db_session.add(VisitorEvent(vid=vid, event_type=event_type))
-            if session is None:
-                db_session.commit()
-
-        try:
-            if session is not None:
-                _execute(session)
-            else:
-                with factory() as db:
-                    _execute(db)
+            session.add(VisitorEvent(vid=vid, event_type=event_type))
         except Exception as exc:
             logging.getLogger('yandu').warning(f'Failed to record visitor event: {exc}')
 
@@ -322,9 +556,8 @@ def create_app(settings: Settings | None = None):
 
         new_vid = None
         if not vid:
-            forwarded = request.headers.get('x-forwarded-for', '')
-            client_ip = forwarded.split(',')[0].strip() if forwarded else (request.client.host if request.client else 'unknown')
-            new_vid = hashlib.sha256(f'{client_ip}|{ua}'.encode()).hexdigest()[:32]
+            addr = client_ip(request)
+            new_vid = hashlib.sha256(f'{addr}|{ua}'.encode()).hexdigest()[:32]
             vid = new_vid
         request.state.vid = vid
 
@@ -421,6 +654,95 @@ def create_app(settings: Settings | None = None):
                 **item_capabilities(db, item, user),
                 'sale_feedback_count': db.scalar(select(func.count()).select_from(SaleFeedback).where(
                     SaleFeedback.item_id == item.id, SaleFeedback.status == 'OPEN')) if user and user.id == item.seller_id else 0}
+
+    def items_out_batch(items_list, db, user=None):
+        if not items_list:
+            return []
+        visible = [it for it in items_list if it.status in PUBLIC_ITEM_STATES or can_manage(it, user)]
+        seller_ids = {it.seller_id for it in visible}
+        visible_ids = [it.id for it in visible]
+
+        sellers = (
+            {u.id: u for u in db.scalars(select(User).where(User.id.in_(seller_ids)))}
+            if seller_ids
+            else {}
+        )
+        fav_ids = (
+            set(db.scalars(select(Favorite.item_id).where(Favorite.user_id == user.id, Favorite.item_id.in_(visible_ids))))
+            if user and visible_ids
+            else set()
+        )
+        owned_ids = [it.id for it in visible if user and user.id == it.seller_id]
+        deal_states_map: dict[str, set[str]] = defaultdict(set)
+        feedback_counts: dict[str, int] = {}
+        if owned_ids:
+            for item_id_val, deal_st in db.execute(
+                select(Conversation.item_id, Conversation.deal_status).where(Conversation.item_id.in_(owned_ids))
+            ):
+                deal_states_map[item_id_val].add(deal_st)
+            for item_id_val, cnt in db.execute(
+                select(SaleFeedback.item_id, func.count())
+                .where(SaleFeedback.item_id.in_(owned_ids), SaleFeedback.status == 'OPEN')
+                .group_by(SaleFeedback.item_id)
+            ):
+                feedback_counts[item_id_val] = cnt
+
+        result = []
+        for item in items_list:
+            if item.status not in PUBLIC_ITEM_STATES and not can_manage(item, user):
+                result.append({
+                    'id': item.id,
+                    'title': '商品已撤回' if item.status == 'WITHDRAWN' else '商品已被隐藏',
+                    'description': '',
+                    'category': '',
+                    'price': 0,
+                    'campus': '',
+                    'condition_grade': '',
+                    'tags': [],
+                    'images': [],
+                    'art': 'box',
+                    'status': item.status,
+                    'seller': {'id': '', 'nickname': '—', 'campus': '', 'role': 'student'},
+                    'created_at': iso(item.created_at),
+                    'expires_at': None,
+                    'is_favorite': False,
+                    'is_owner': False,
+                    'is_demo': False,
+                    'sale_feedback_count': 0,
+                    'can_relist': False,
+                    'can_withdraw': False,
+                    'can_duplicate': False,
+                })
+                continue
+            owned = bool(user and user.id == item.seller_id)
+            states = deal_states_map.get(item.id, set()) if owned else set()
+            result.append({
+                'id': item.id,
+                'title': item.title,
+                'description': item.description,
+                'category': item.category,
+                'price': item.price_cents / 100,
+                'campus': item.campus,
+                'condition_grade': item.condition_grade,
+                'tags': item.tags,
+                'images': item.images,
+                'art': item.art,
+                'status': item.status,
+                'seller': user_out(sellers.get(item.seller_id)),
+                'created_at': iso(item.created_at),
+                'expires_at': None,
+                'is_favorite': item.id in fav_ids,
+                'is_owner': owned,
+                'is_demo': item.id.startswith('sample-'),
+                'can_relist': owned and item.status in {'RESERVED', 'EXPIRED', 'SOLD'}
+                    and not states.intersection({'SOLD', 'CONFIRMED'}),
+                'can_withdraw': owned and item.status in {'ACTIVE', 'EXPIRED', 'SOLD'}
+                    and not states.intersection(OPEN_DEAL_STATES),
+                'can_duplicate': owned and item.status == 'SOLD' and 'CONFIRMED' in states
+                    and not states.intersection(OPEN_DEAL_STATES),
+                'sale_feedback_count': feedback_counts.get(item.id, 0) if owned else 0,
+            })
+        return result
 
     def draft_out(draft):
         return {'id': draft.id, 'raw': draft.raw, 'title': draft.title,
@@ -648,7 +970,7 @@ def create_app(settings: Settings | None = None):
             attempt.attempts += 1
 
     @app.post('/api/v1/auth/password/login')
-    def password_login(data: PasswordLogin, request: Request, response: Response, db: Session = Depends(get_db)):
+    def password_login(data: PasswordLogin, request: Request, response: Response):
         email = normalize_pku_email(data.email)
         if not email:
             raise HTTPException(422, '仅支持 @pku.edu.cn 或 @stu.pku.edu.cn 邮箱')
@@ -656,23 +978,41 @@ def create_app(settings: Settings | None = None):
         if not 1 <= len(password) <= 128:
             raise HTTPException(422, '密码长度不能超过 128 个字符')
         instant = now()
-        ip = request.client.host if request.client else 'unknown'
+        ip = client_ip(request)
         ip_key = 'ip:' + hashlib.sha256(ip.encode()).hexdigest()
-        with mutation_lock:
-            db.execute(delete(PasswordAttempt).where(PasswordAttempt.window_started_at < instant-timedelta(days=1)))
+        user_key = 'mail:' + hashlib.sha256(email.encode()).hexdigest()
+        # Pre-check limits and fetch hash using a short-lived DB session so we never pin a connection during scrypt.
+        with factory() as db:
             user = db.scalar(select(User).where(User.email == email))
-            user_key = 'mail:' + hashlib.sha256(email.encode()).hexdigest()
-            ip_attempt = password_limit(db, ip_key, 60, instant)
-            user_attempt = password_limit(db, user_key, 8, instant)
-            valid = verify_password(password, user.password_hash if user and user.password_hash else DUMMY_HASH)
-            if not user or not user.password_hash or not valid:
-                record_password_failure(db, ip_key, ip_attempt, instant)
-                record_password_failure(db, user_key, user_attempt, instant)
-                db.commit()
-                raise HTTPException(401, '邮箱或密码错误')
-            if user_attempt:
-                db.delete(user_attempt)
-            return begin_session(request, response, db, user)
+            password_limit(db, ip_key, 60, instant)
+            password_limit(db, user_key, 8, instant)
+            stored_hash = user.password_hash if user and user.password_hash else DUMMY_HASH
+        if not kdf_semaphore.acquire(timeout=3.0):
+            overload_guard.shed_total += 1
+            raise HTTPException(
+                503,
+                '当前登录人数较多，系统正在全力处理，请稍候几秒后重试',
+                headers={'Retry-After': '3', 'X-Yandu-Load-Notice': 'busy'},
+            )
+        try:
+            valid = verify_password(password, stored_hash)
+        finally:
+            kdf_semaphore.release()
+        with mutation_lock:
+            with factory() as db:
+                if int(instant.timestamp()) % 60 == 0:
+                    db.execute(delete(PasswordAttempt).where(PasswordAttempt.window_started_at < instant - timedelta(days=1)))
+                user = db.scalar(select(User).where(User.email == email))
+                ip_attempt = password_limit(db, ip_key, 60, instant)
+                user_attempt = password_limit(db, user_key, 8, instant)
+                if not user or not user.password_hash or not valid:
+                    record_password_failure(db, ip_key, ip_attempt, instant)
+                    record_password_failure(db, user_key, user_attempt, instant)
+                    db.commit()
+                    raise HTTPException(401, '邮箱或密码错误')
+                if user_attempt:
+                    db.delete(user_attempt)
+                return begin_session(request, response, db, user)
 
     @app.post('/api/v1/auth/password/set')
     def set_password(data: PasswordSet, request: Request, response: Response, db: Session = Depends(get_db)):
@@ -684,12 +1024,14 @@ def create_app(settings: Settings | None = None):
             raise HTTPException(422, error)
         if not settings.email_auth_ready:
             raise HTTPException(503, '邮件验证尚未配置，请联系管理员')
+        with kdf_semaphore:
+            hashed = hash_password(password)
         with mutation_lock:
             challenge = valid_email_challenge(db, email, data.code)
             user = db.scalar(select(User).where(User.email == email))
             if not user:
                 raise HTTPException(409, '请先用邮箱验证码完成注册')
-            user.password_hash = hash_password(password)
+            user.password_hash = hashed
             db.delete(challenge)
             db.execute(delete(LoginSession).where(LoginSession.user_id == user.id))
             user_attempt = db.get(PasswordAttempt, 'mail:' + hashlib.sha256(email.encode()).hexdigest())
@@ -774,6 +1116,100 @@ def create_app(settings: Settings | None = None):
         conversation.seller_deleted_at = None
         return message
 
+    def conversations_out_batch(db, rows, user):
+        if not rows:
+            return []
+        conv_ids = [r.id for r in rows]
+        item_ids = {r.item_id for r in rows}
+        counterpart_ids = {r.seller_id if user.id == r.buyer_id else r.buyer_id for r in rows}
+
+        items_map = {it.id: it for it in db.scalars(select(Item).where(Item.id.in_(item_ids)))}
+        users_map = {u.id: u for u in db.scalars(select(User).where(User.id.in_(counterpart_ids)))}
+        block_pairs = set(
+            db.execute(
+                select(UserBlock.blocker_id, UserBlock.blocked_id).where(
+                    or_(
+                        and_(UserBlock.blocker_id == user.id, UserBlock.blocked_id.in_(counterpart_ids)),
+                        and_(UserBlock.blocked_id == user.id, UserBlock.blocker_id.in_(counterpart_ids)),
+                    )
+                )
+            ).all()
+        )
+        unread_map = dict(
+            db.execute(
+                select(ChatMessage.conversation_id, func.count())
+                .where(
+                    ChatMessage.conversation_id.in_(conv_ids),
+                    ChatMessage.sender_id != user.id,
+                    ChatMessage.read_at.is_(None),
+                )
+                .group_by(ChatMessage.conversation_id)
+            ).all()
+        )
+        ranked_msgs = (
+            select(
+                ChatMessage.id.label('msg_id'),
+                func.row_number()
+                .over(
+                    partition_by=ChatMessage.conversation_id,
+                    order_by=(ChatMessage.created_at.desc(), ChatMessage.id.desc()),
+                )
+                .label('rn'),
+            )
+            .where(ChatMessage.conversation_id.in_(conv_ids))
+            .subquery()
+        )
+        last_msgs = db.scalars(
+            select(ChatMessage).join(ranked_msgs, ChatMessage.id == ranked_msgs.c.msg_id).where(ranked_msgs.c.rn == 1)
+        ).all()
+        last_msg_map = {m.conversation_id: m for m in last_msgs}
+        visible_last_ids = [m.id for m in last_msgs if not m.hidden_at]
+        attachments_map: dict[str, list[str]] = defaultdict(list)
+        if visible_last_ids:
+            for msg_id, path in db.execute(
+                select(ChatAttachment.message_id, ChatAttachment.path)
+                .where(ChatAttachment.message_id.in_(visible_last_ids))
+                .order_by(ChatAttachment.position)
+            ):
+                attachments_map[msg_id].append(path)
+
+        result = []
+        for conversation in rows:
+            item = items_map[conversation.item_id]
+            counterpart_id = conversation.seller_id if user.id == conversation.buyer_id else conversation.buyer_id
+            last_message = last_msg_map.get(conversation.id)
+            blocked_by_me = (user.id, counterpart_id) in block_pairs
+            blocked = blocked_by_me or (counterpart_id, user.id) in block_pairs
+            last_msg_out = None
+            if last_message is not None:
+                last_msg_out = {
+                    'id': last_message.id,
+                    'conversation_id': last_message.conversation_id,
+                    'sender_id': last_message.sender_id,
+                    'body': '此消息已被管理员隐藏' if last_message.hidden_at else last_message.body,
+                    'images': [] if last_message.hidden_at else attachments_map.get(last_message.id, []),
+                    'hidden': bool(last_message.hidden_at),
+                    'created_at': iso(last_message.created_at),
+                    'read_at': iso(last_message.read_at) if last_message.read_at else None,
+                }
+            result.append({
+                'id': conversation.id,
+                'item_id': item.id,
+                'buyer_id': conversation.buyer_id,
+                'seller_id': conversation.seller_id,
+                'item_title': item.title,
+                'item_status': item.status,
+                'item_image': item.images[0] if item.images and item.status in PUBLIC_ITEM_STATES else None,
+                'counterpart': user_out(users_map.get(counterpart_id)),
+                'last_message': last_msg_out,
+                'unread_count': unread_map.get(conversation.id, 0),
+                'updated_at': iso(conversation.last_message_at),
+                'blocked': blocked,
+                'blocked_by_me': blocked_by_me,
+                'deal_status': conversation.deal_status,
+            })
+        return result
+
     @app.get('/api/v1/conversations')
     def conversations(db: Session = Depends(get_db), user=Depends(require_user)):
         unread = select(ChatMessage.conversation_id).where(ChatMessage.sender_id != user.id, ChatMessage.read_at.is_(None))
@@ -784,7 +1220,7 @@ def create_app(settings: Settings | None = None):
         rows = db.scalars(select(Conversation).where(
                               or_(Conversation.buyer_id == user.id, Conversation.seller_id == user.id), visible)
                           .order_by(Conversation.id.in_(unread).desc(), Conversation.last_message_at.desc()).limit(100)).all()
-        return [conversation_out(db, row, user) for row in rows]
+        return conversations_out_batch(db, rows, user)
 
     @app.delete('/api/v1/conversations/{conversation_id}')
     def delete_conversation(conversation_id: str, db: Session = Depends(get_db), user=Depends(require_user)):
@@ -841,7 +1277,32 @@ def create_app(settings: Settings | None = None):
             query = query.where(or_(ChatMessage.created_at < anchor.created_at,
                                     (ChatMessage.created_at == anchor.created_at) & (ChatMessage.id < anchor.id)))
         rows = db.scalars(query.order_by(ChatMessage.created_at.desc(), ChatMessage.id.desc()).limit(51)).all()
-        return {'messages': [message_out(row, db) for row in reversed(rows[:50])], 'has_more': len(rows) > 50}
+        page_rows = list(reversed(rows[:50]))
+        visible_ids = [r.id for r in page_rows if not r.hidden_at]
+        attachments_map: dict[str, list[str]] = defaultdict(list)
+        if visible_ids:
+            for msg_id, path in db.execute(
+                select(ChatAttachment.message_id, ChatAttachment.path)
+                .where(ChatAttachment.message_id.in_(visible_ids))
+                .order_by(ChatAttachment.position)
+            ):
+                attachments_map[msg_id].append(path)
+        return {
+            'messages': [
+                {
+                    'id': row.id,
+                    'conversation_id': row.conversation_id,
+                    'sender_id': row.sender_id,
+                    'body': '此消息已被管理员隐藏' if row.hidden_at else row.body,
+                    'images': [] if row.hidden_at else attachments_map.get(row.id, []),
+                    'hidden': bool(row.hidden_at),
+                    'created_at': iso(row.created_at),
+                    'read_at': iso(row.read_at) if row.read_at else None,
+                }
+                for row in page_rows
+            ],
+            'has_more': len(rows) > 50,
+        }
 
     @app.post('/api/v1/conversations/{conversation_id}/messages', status_code=201)
     def send_message(conversation_id: str, data: ChatMessageCreate,
@@ -1003,13 +1464,15 @@ def create_app(settings: Settings | None = None):
             query = query.order_by(status_rank, Item.created_at.desc())
         if q.strip():
             page_items, total = search_listing_page(db, query.order_by(Item.id), q, sort=sort, page=page, size=size)
+            serialized = items_out_batch([item for item, _ in page_items], db, user)
             return {
-                'items': [dict(item_out(item, db, user), search_tier=search_tier(score))
-                          for item, score in page_items],
+                'items': [dict(payload, search_tier=search_tier(score))
+                          for payload, (_, score) in zip(serialized, page_items)],
                 'total': total, 'page': page, 'size': size,
             }
         total = db.scalar(select(func.count()).select_from(query.order_by(None).subquery()))
-        return {'items': [item_out(i, db, user) for i in db.scalars(query.offset((page-1)*size).limit(size))], 'total': total, 'page': page, 'size': size}
+        page_rows = db.scalars(query.offset((page-1)*size).limit(size)).all()
+        return {'items': items_out_batch(page_rows, db, user), 'total': total, 'page': page, 'size': size}
 
     @app.post('/api/v1/items/smart-search')
     def smart_search(data: SmartSearchIn, db: Session = Depends(get_db), user=Depends(current_user)):
@@ -1022,10 +1485,11 @@ def create_app(settings: Settings | None = None):
             size=data.size,
             parser=parse_intent,
         )
+        serialized = items_out_batch([item for item, _ in page_items], db, user)
         return {
             'parsed': parsed_out,
-            'items': [dict(item_out(item, db, user), search_tier=search_tier(score))
-                      for item, score in page_items],
+            'items': [dict(payload, search_tier=search_tier(score))
+                      for payload, (_, score) in zip(serialized, page_items)],
             'total': total,
             'page': data.page,
             'size': data.size,
@@ -1061,17 +1525,18 @@ def create_app(settings: Settings | None = None):
             return value
 
         ranked = sorted(candidates, key=lambda other: (score(other), other.created_at.timestamp()), reverse=True)
-        return {'items': [item_out(other, db, user) for other in ranked[:limit]]}
+        return {'items': items_out_batch(ranked[:limit], db, user)}
 
-    def save_image(file, user, db, purpose='item', commit=True):
-        directory, prefix = {
-            'item': (upload_dir, '/uploads/'),
-            'chat': (chat_upload_dir, '/api/v1/chat-images/'),
-            'feedback': (settings.data_dir / 'feedback-uploads', '/api/v1/feedback-images/'),
-        }[purpose]
-        raw = file.file.read(6*1024*1024+1)
+    def process_image_to_disk(raw: bytes, directory: Path) -> str:
         if len(raw) > 6*1024*1024:
             raise HTTPException(413, '每张图片不得超过 6 MB')
+        if not upload_semaphore.acquire(timeout=3.0):
+            overload_guard.shed_total += 1
+            raise HTTPException(
+                503,
+                '当前上传图片人数较多，系统正在全力处理，请稍候几秒后重试',
+                headers={'Retry-After': '3', 'X-Yandu-Load-Notice': 'busy'},
+            )
         try:
             with warnings.catch_warnings():
                 warnings.simplefilter('error', Image.DecompressionBombWarning)
@@ -1085,8 +1550,20 @@ def create_app(settings: Settings | None = None):
                     im.thumbnail((1600, 1600))
                     name = uid() + '.jpg'
                     im.save(directory / name, 'JPEG', quality=88)
+            return name
         except (UnidentifiedImageError, OSError, ValueError, Image.DecompressionBombError, Image.DecompressionBombWarning):
             raise HTTPException(422, '请上传有效的 JPG、PNG 或 WebP 图片（不超过 2000 万像素）')
+        finally:
+            upload_semaphore.release()
+
+    def save_image(file, user, db, purpose='item', commit=True):
+        directory, prefix = {
+            'item': (upload_dir, '/uploads/'),
+            'chat': (chat_upload_dir, '/api/v1/chat-images/'),
+            'feedback': (settings.data_dir / 'feedback-uploads', '/api/v1/feedback-images/'),
+        }[purpose]
+        raw = file.file.read(6*1024*1024+1)
+        name = process_image_to_disk(raw, directory)
         path = prefix + name
         db.add(Upload(path=path, user_id=user.id, uploaded_at=now()))
         if commit:
@@ -1095,13 +1572,31 @@ def create_app(settings: Settings | None = None):
             db.flush()
         return {'url': path}
 
+    def _upload_with_short_db(request: Request, file: UploadFile, purpose: str):
+        directory, prefix = {
+            'item': (upload_dir, '/uploads/'),
+            'chat': (chat_upload_dir, '/api/v1/chat-images/'),
+        }[purpose]
+        with factory() as db:
+            user = session_user(db, request.cookies.get('yandu_session', ''))
+            if not user:
+                raise HTTPException(401, '请先登录后再操作')
+            user_id = user.id
+        raw = file.file.read(6*1024*1024+1)
+        name = process_image_to_disk(raw, directory)
+        path = prefix + name
+        with factory() as db:
+            db.add(Upload(path=path, user_id=user_id, uploaded_at=now()))
+            db.commit()
+        return {'url': path}
+
     @app.post('/api/v1/uploads', status_code=201)
-    def upload(file: UploadFile = File(...), user=Depends(require_user), db: Session = Depends(get_db)):
-        return save_image(file, user, db)
+    def upload(request: Request, file: UploadFile = File(...)):
+        return _upload_with_short_db(request, file, 'item')
 
     @app.post('/api/v1/chat-uploads', status_code=201)
-    def chat_upload(file: UploadFile = File(...), user=Depends(require_user), db: Session = Depends(get_db)):
-        return save_image(file, user, db, purpose='chat')
+    def chat_upload(request: Request, file: UploadFile = File(...)):
+        return _upload_with_short_db(request, file, 'chat')
 
     @app.get('/api/v1/chat-images/{name}')
     def chat_image(name: str, user=Depends(require_user), db: Session = Depends(get_db)):
@@ -1604,18 +2099,35 @@ def create_app(settings: Settings | None = None):
         if intent_id is not None:
             owned_intent(db, intent_id, user)
             query = query.where(Notification.intent_id == intent_id)
-        rows = db.scalars(query.order_by(Notification.created_at.desc()).limit(100))
+        rows = db.scalars(query.order_by(Notification.created_at.desc()).limit(100)).all()
+        if not rows:
+            return []
+        item_ids = {n.item_id for n in rows}
+        intent_ids = {n.intent_id for n in rows}
+        items_map = {it.id: it for it in db.scalars(select(Item).where(Item.id.in_(item_ids)))}
+        intents_map = {it.id: it for it in db.scalars(select(Intent).where(Intent.id.in_(intent_ids)))}
+        ordered_items = [items_map[n.item_id] for n in rows]
+        items_payload = items_out_batch(ordered_items, db, user)
         result = []
-        for n in rows:
-            item = db.get(Item, n.item_id)
+        for n, item_dict in zip(rows, items_payload):
+            item = items_map[n.item_id]
+            intent = intents_map[n.intent_id]
             hidden = item.status not in PUBLIC_ITEM_STATES and not can_manage(item, user)
-            result.append({'id': n.id, 'intent_id': n.intent_id, 'item': item_out(item, db, user),
-                           'score': n.score, 'reason': '商品已停止展示' if hidden else n.reason,
-                           'verdict': n.verdict, 'questions': [] if hidden else n.questions,
-                           'evidence': [] if hidden else n.evidence, 'review_mode': n.review_mode,
-                           'score_kind': 'embedding_similarity' if db.get(Intent, n.intent_id).embedding_model != 'local-keyword' else 'keyword_coverage',
-                           'is_read': n.is_read, 'created_at': iso(n.created_at),
-                           'available': item.status == 'ACTIVE'})
+            result.append({
+                'id': n.id,
+                'intent_id': n.intent_id,
+                'item': item_dict,
+                'score': n.score,
+                'reason': '商品已停止展示' if hidden else n.reason,
+                'verdict': n.verdict,
+                'questions': [] if hidden else n.questions,
+                'evidence': [] if hidden else n.evidence,
+                'review_mode': n.review_mode,
+                'score_kind': 'embedding_similarity' if intent.embedding_model != 'local-keyword' else 'keyword_coverage',
+                'is_read': n.is_read,
+                'created_at': iso(n.created_at),
+                'available': item.status == 'ACTIVE',
+            })
         return result
 
     @app.patch('/api/v1/notifications/{notification_id}/read')
@@ -2019,9 +2531,22 @@ def create_app(settings: Settings | None = None):
 
     @app.get('/api/v1/admin/analytics/business-overview')
     def admin_business_overview(db: Session = Depends(get_db), user: User = Depends(require_admin)):
+        rolling_anon_uv = visitor_tracker.get_rolling_uv()
+        if analytics_cache_ttl > 0:
+            with analytics_cache_lock:
+                cached = analytics_cache['data']
+                if cached is not None and (time.monotonic() - analytics_cache['at']) < analytics_cache_ttl:
+                    active_online = cached['realtime']['active_online_users']
+                    return {
+                        **cached,
+                        'realtime': {
+                            **cached['realtime'],
+                            'rolling_anon_uv': rolling_anon_uv,
+                            'total_online_presence': active_online + rolling_anon_uv,
+                        },
+                    }
         at = now()
         active_users, active_sessions = session_counts(db, select_business, at)
-        rolling_anon_uv = visitor_tracker.get_rolling_uv()
 
         total_items = db.scalar(select_business(func.count(Item.id))) or 0
         sold_items = db.scalar(select_business(func.count(Item.id)).where(Item.status == 'SOLD')) or 0
@@ -2181,7 +2706,7 @@ def create_app(settings: Settings | None = None):
         ) or 0
         reply_rate = round(convs_with_reply / (total_convs or 1) * 100, 1)
 
-        return {
+        payload = {
             'includes_demo_data': settings.demo_mode,
             'realtime': {
                 'active_online_users': active_users,
@@ -2226,6 +2751,11 @@ def create_app(settings: Settings | None = None):
                 'responded_conversations_pct': reply_rate
             }
         }
+        if analytics_cache_ttl > 0:
+            with analytics_cache_lock:
+                analytics_cache['data'] = payload
+                analytics_cache['at'] = time.monotonic()
+        return payload
 
     app.mount('/uploads', StaticFiles(directory=upload_dir), name='uploads')
     frontend = ROOT / 'frontend/dist'

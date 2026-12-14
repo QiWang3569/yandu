@@ -46,6 +46,9 @@ import {
 } from "lucide-react";
 import {
   api,
+  ApiError,
+  isServiceBusy,
+  type ServiceBusyDetail,
   type User,
   type Item,
   type ItemDraft,
@@ -172,7 +175,10 @@ function useResource<T>(
         if (alive && request === sequence && (!identity || epoch === notificationVersion())) { setData(d); setError(""); }
       })
       .catch((e) => {
-        if (alive && request === sequence) setError(e.message);
+        if (alive && request === sequence) {
+          const isOverload = e instanceof ApiError && (e.status === 503 || e.status === 502 || e.status === 504);
+          if (!(poll && isOverload)) setError(e.message);
+        }
       })
       .finally(() => {
         if (alive) setLoading(false);
@@ -180,7 +186,7 @@ function useResource<T>(
     };
     read();
     const timer = poll
-      ? window.setInterval(() => { if (document.visibilityState === "visible") read(); }, 10000)
+      ? window.setInterval(() => { if (document.visibilityState === "visible" && !isServiceBusy()) read(); }, 10000)
       : undefined;
     return () => {
       alive = false;
@@ -200,6 +206,7 @@ export default function App() {
   const [meta, setMeta] = useState<Meta | null>(null),
     [user, setUser] = useState<User | null>(null);
   const [sessionExpired, setSessionExpired] = useState(false);
+  const [serviceBusy, setServiceBusy] = useState<ServiceBusyDetail | null>(null);
   const [recoverSession, setRecoverSession] = useState(false);
   const [sessionEpoch, setSessionEpoch] = useState(0);
   useSessionRenewal(user?.id, setSessionExpired, sessionEpoch);
@@ -369,6 +376,24 @@ export default function App() {
       return () => clearTimeout(t);
     }
   }, [toast]);
+  useEffect(() => {
+    let hideTimer: number | undefined;
+    const onBusy = (event: Event) => {
+      const detail = (event as CustomEvent<ServiceBusyDetail>).detail;
+      if (!detail) return;
+      setServiceBusy(detail);
+      if (hideTimer !== undefined) clearTimeout(hideTimer);
+      hideTimer = window.setTimeout(
+        () => setServiceBusy(null),
+        Math.max(detail.retryAfterSec + 3, 6) * 1000,
+      );
+    };
+    window.addEventListener("yandu-service-busy", onBusy);
+    return () => {
+      window.removeEventListener("yandu-service-busy", onBusy);
+      if (hideTimer !== undefined) clearTimeout(hideTimer);
+    };
+  }, []);
   useEffect(() => {
     Promise.all([api<Meta>("/meta"), api<{ user: User | null }>("/auth/me")])
       .then(([m, u]) => {
@@ -2529,6 +2554,19 @@ export default function App() {
         <Modal title={`${selected.seller.nickname}的交易评价`} onClose={() => setModal("detail")} style={{ width: 720 }}>
           <UserReviewsPanel userId={selected.seller.id} />
         </Modal>
+      )}
+      {serviceBusy && (
+        <div className="service-busy-banner" role="status" aria-live="polite">
+          <span>{serviceBusy.message}</span>
+          <div className="service-busy-actions">
+            <button type="button" className="button secondary" onClick={() => { setServiceBusy(null); refresh(); }}>
+              稍后刷新
+            </button>
+            <button type="button" className="icon-button" aria-label="关闭繁忙提示" onClick={() => setServiceBusy(null)}>
+              <X size={16} />
+            </button>
+          </div>
+        </div>
       )}
       {sessionExpired && user && !recoverSession && <div className="session-expired-banner" role="status">
         <span>登录已过期，当前填写内容已保留。</span>

@@ -248,7 +248,31 @@ export type AdminSummary = {
 export class ApiError extends Error {
   constructor(message: string, public status: number) { super(message); }
 }
+export type ServiceBusyDetail = {
+  level: "high" | "busy";
+  message: string;
+  retryAfterSec: number;
+};
+
+const OVERLOAD_FALLBACK = "当前访问人数较多，系统正在全力处理，请稍候几秒后重试";
+const HIGH_LOAD_NOTICE = "当前访问人数较多，页面响应可能稍慢，请耐心等待";
+const RAW_HTTP_JARGON = /service unavailable|bad gateway|gateway timeout|internal server/i;
+
 let authRevision = 0;
+let busyUntil = 0;
+
+export function isServiceBusy(): boolean {
+  return Date.now() < busyUntil;
+}
+
+function notifyServiceBusy(level: "high" | "busy", message: string, retryAfterSec = 3) {
+  busyUntil = Math.max(busyUntil, Date.now() + Math.max(retryAfterSec, 2) * 1000);
+  window.dispatchEvent(
+    new CustomEvent<ServiceBusyDetail>("yandu-service-busy", {
+      detail: { level, message, retryAfterSec },
+    }),
+  );
+}
 
 export async function api<T>(
   path: string,
@@ -272,21 +296,41 @@ export async function api<T>(
           }
         : {}),
   });
+  const loadNotice = response.headers.get("X-Yandu-Load-Notice");
   const result = await response.json().catch(() => null);
   if (!response.ok) {
     if (response.status === 401 && !path.startsWith("/auth/") && requestAuthRevision === authRevision) {
       window.dispatchEvent(new Event("yandu-session-expired"));
     }
     const detail = result?.detail;
-    throw new ApiError(
+    const rawMsg =
       typeof detail === "string"
         ? detail
         : Array.isArray(detail)
           ? detail
               .map((d: { msg: string }) => d.msg.replace("Value error, ", ""))
               .join("；")
-          : "服务连接失败，请稍后重试", response.status,
-    );
+          : "";
+    if (
+      response.status === 503 ||
+      response.status === 502 ||
+      response.status === 504 ||
+      result?.code === "SERVICE_BUSY"
+    ) {
+      const retryAfterSec = Number(response.headers.get("Retry-After") || result?.retry_after || 3) || 3;
+      const friendly = rawMsg && !RAW_HTTP_JARGON.test(rawMsg) ? rawMsg : OVERLOAD_FALLBACK;
+      notifyServiceBusy("busy", friendly, retryAfterSec);
+      throw new ApiError(friendly, response.status);
+    }
+    if (response.status === 500) {
+      const friendly = rawMsg && !RAW_HTTP_JARGON.test(rawMsg) ? rawMsg : "服务暂时繁忙，请稍候重试";
+      throw new ApiError(friendly, response.status);
+    }
+    throw new ApiError(rawMsg || "服务连接失败，请稍后重试", response.status);
+  }
+  if (loadNotice === "high") {
+    const retryAfterSec = Number(response.headers.get("Retry-After") || 5) || 5;
+    notifyServiceBusy("high", HIGH_LOAD_NOTICE, retryAfterSec);
   }
   if (method === "POST" && ["/auth/refresh", "/auth/demo", "/auth/email/verify", "/auth/password/login", "/auth/password/set", "/auth/logout"].includes(path)) authRevision++;
   if (method !== "GET" && /\/(?:notifications|conversations|feedback|sale-feedback|announcements)(?:\/|$)/.test(path)) notificationsChanged();

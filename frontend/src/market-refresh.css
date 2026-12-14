@@ -21,6 +21,19 @@
   border: 1px solid #93ad99; box-shadow: 0 5px 24px #122b2133;
 }
 .session-expired-banner .button { flex-shrink: 0; }
+.service-busy-banner {
+  position: fixed; z-index: 115; top: 72px; left: 50%; transform: translateX(-50%);
+  display: flex; align-items: center; justify-content: space-between; gap: 14px;
+  padding: 10px 16px; width: max-content; max-width: calc(100% - 32px); border-radius: 12px;
+  background: #fff8eb; color: #7a4b12;
+  border: 1px solid #e2b878; box-shadow: 0 6px 24px #122b2126;
+  font-size: 13px; line-height: 1.4;
+}
+[data-theme="dark"] .service-busy-banner {
+  background: #2f2516; color: #f6d7a7; border-color: #8b6530;
+}
+.service-busy-actions { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
+.service-busy-banner .button { padding: 5px 10px; font-size: 12px; }
 
 @media (max-height: 800px) and (min-width: 651px) {
   main { padding-top: 20px; }
