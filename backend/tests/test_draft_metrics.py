@@ -13,7 +13,7 @@ from conftest import login
 
 def get_metrics(app):
     with app.state.session_factory() as db:
-        return draft_metrics.summary(db, now() - timedelta(days=2), now(), include_demo=True)
+        return draft_metrics.summary(db, now() - timedelta(days=2), now() + timedelta(seconds=1), include_demo=True)
 
 
 def metric(rows, name, version='A'):
@@ -93,7 +93,7 @@ def test_variant_b_leaves_unstated_fields_empty_and_uses_contrastive_prompt(monk
     assert explicit.campus == '万柳学区' and explicit.condition_grade == '9成新'
     prompts = []
 
-    def chat(prompt, payload, settings):
+    def chat(prompt, payload, settings, **kwargs):
         prompts.append(prompt)
         parsed = services.parse_local(payload['query'])
         return {'category': parsed.category,

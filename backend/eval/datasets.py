@@ -24,8 +24,12 @@ IMAGES_DIR = DATASET_DIR / 'images'
 SPLITS = ('dev', 'sealed_test')
 V3 = '2026-11-23-v3'
 V4 = '2026-12-05-v4'
+FINAL = '2026-12-21-final-v1'
 ARCHIVES = {V3: 'v3', V4: 'v4'}
+FINAL_DIR = 'final-v1'
+VERSIONED = {**ARCHIVES, FINAL: FINAL_DIR}
 PURPOSE = 'regression_only'
+FINAL_PURPOSE = 'independent_final_test'
 
 
 def file_sha256(path, version=None):
@@ -39,14 +43,14 @@ def file_sha256(path, version=None):
 
 
 def manifest_path(version=None):
-    if version in ARCHIVES:
-        return DATASET_DIR / ARCHIVES[version] / 'manifest.json'
+    if version in VERSIONED:
+        return DATASET_DIR / VERSIONED[version] / 'manifest.json'
     return MANIFEST_PATH
 
 
 def data_path(name, version=None):
-    if version in ARCHIVES and name.endswith('.jsonl'):
-        return DATASET_DIR / ARCHIVES[version] / name
+    if version in VERSIONED and name.endswith('.jsonl'):
+        return DATASET_DIR / VERSIONED[version] / name
     return DATASET_DIR / name
 
 
@@ -301,6 +305,43 @@ def build_manifest(version, frozen_at, annotator):
     }
 
 
+def build_version_manifest(version, frozen_at, annotator):
+    if version != FINAL:
+        raise ValueError(f'{version} is not the final test dataset')
+    base = DATASET_DIR / VERSIONED[version]
+    files = {}
+    rows_by_file = {}
+    samples = []
+    for name in (*NODE_FILES.values(), POOL_FILE):
+        path = base / name
+        if not path.exists():
+            raise FileNotFoundError(path)
+        rows = rows_by_file[name] = read_rows(path)
+        annotators = sorted({row.get('annotator') for row in rows if row.get('annotator')})
+        files[name] = {'sha256': file_sha256(path), 'rows': len(rows), 'annotators': annotators}
+        if name != POOL_FILE:
+            files[name]['splits'] = dict(Counter(row.get('split') for row in rows))
+            samples.extend(rows)
+    problems = dataset_errors(rows_by_file)
+    if problems:
+        raise ValueError('; '.join(problems))
+    for path in sorted((base / 'images').glob('*.jpg')):
+        key = f'{VERSIONED[version]}/images/{path.name}'
+        files[key] = {'sha256': file_sha256(path), 'bytes': path.stat().st_size}
+    return {
+        'schema': 2,
+        'version': version,
+        'frozen_at': frozen_at,
+        'git_sha_at_freeze': git_sha(),
+        'frozen_by': annotator,
+        'purpose': FINAL_PURPOSE,
+        'source_version': 'independent synthetic set authored and frozen before a single run',
+        'hash_format': 'sha256; LF for JSONL, raw bytes for images',
+        'splits': dict(Counter(row.get('split') for row in samples)),
+        'files': files,
+    }
+
+
 def verify_manifest(version=None, report_hashes=None):
     """Return (ok, details). Any mismatch invalidates a real run."""
     path = manifest_path(version)
@@ -313,6 +354,9 @@ def verify_manifest(version=None, report_hashes=None):
     if version in ARCHIVES:
         # Both archived datasets share the same 15 JPEGs. Ignore later additions.
         names.update(f'images/1.2-{n:03}.jpg' for n in range(1, 16))
+    elif version == FINAL:
+        names.update(f'{FINAL_DIR}/images/{image.name}'
+                     for image in (DATASET_DIR / FINAL_DIR / 'images').glob('*.jpg'))
     else:
         names.update(f'images/{image.name}' for image in IMAGES_DIR.glob('*.jpg'))
     if names != set(manifest.get('files', {})):
@@ -332,10 +376,12 @@ def verify_manifest(version=None, report_hashes=None):
     if details['mismatches'] or details['missing']:
         return False, details
     if version not in ARCHIVES:
-        rows_by_file = {name: read_rows(DATASET_DIR / name) for name in (*NODE_FILES.values(), POOL_FILE)}
+        rows_by_file = {name: read_rows(data_path(name, version))
+                        for name in (*NODE_FILES.values(), POOL_FILE)}
         problems = dataset_errors(rows_by_file)
-        if manifest.get('purpose') != PURPOSE:
-            problems.append('missing regression-only purpose')
+        expected_purpose = FINAL_PURPOSE if version == FINAL else PURPOSE
+        if manifest.get('purpose') != expected_purpose:
+            problems.append('missing required purpose')
         if problems:
             return False, {**details, 'dataset_errors': problems}
     return True, details

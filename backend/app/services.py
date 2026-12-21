@@ -60,6 +60,7 @@ LEGACY_CATEGORY_WORDS = [
 
 AROUND_PRICE_PATTERN = r'左右|上下|大约|大概|约|近|差不多'
 NEGATION_PREFIX = r'(?:不是|并非|不属于|不支持|不具备|不含|没有|非|无|不)'
+_QUOTE_SEPARATORS = re.compile(r'[\s，,。；;、！!？?：:“”‘’（）()【】\[\]《》<>「」『』"\x27]')
 
 
 def _legacy_normalize(text):
@@ -285,9 +286,29 @@ def normalize_condition(text: str | None) -> str | None:
     return max(found, key=CONDITIONS.index) if found else None
 
 
+def _compact_quote_text(text: str) -> tuple[str, list[int]]:
+    compact, positions = [], []
+    for index, char in enumerate(text):
+        if not _QUOTE_SEPARATORS.match(char):
+            compact.append(char.lower())
+            positions.append(index)
+    return ''.join(compact), positions
+
+
 def verbatim_quote(quote: str | None, source: str) -> str:
     quote = (quote or '').strip()
-    return quote if quote and quote in source else ''
+    if not quote:
+        return ''
+    if quote in source:
+        return quote
+    compact_source, positions = _compact_quote_text(source)
+    compact_quote, _ = _compact_quote_text(quote)
+    if not compact_quote:
+        return ''
+    start = compact_source.find(compact_quote)
+    if start < 0:
+        return ''
+    return source[positions[start]:positions[start + len(compact_quote) - 1] + 1]
 
 
 def flatten_intent(structured: StructuredIntent, query: str) -> tuple[ParsedIntent, list[str]]:
@@ -302,7 +323,7 @@ def flatten_intent(structured: StructuredIntent, query: str) -> tuple[ParsedInte
         group = groups[condition.role]
         if condition.term not in group:
             group.append(condition.term)
-        quote = verbatim_quote(condition.quote, query)
+        quote = verbatim_quote(condition.quote, query) or verbatim_quote(condition.term, query)
         if quote and quote not in quotes:
             quotes.append(quote)
     for raw in structured.clarification_quotes:
@@ -360,8 +381,8 @@ def parse_intent_with_quotes(
     try:
         with model_operation('intent_parse'):
             structured = StructuredIntent.model_validate(
-                chat_json(system, {'query': query}, settings,
-                          **({'observer': observer} if observer is not None else {})))
+                chat_json(system, {'query': query}, settings, observer=observer,
+                          schema=StructuredIntent, attempts=2, node='intent_parse'))
         return flatten_intent(structured, query)
     except (ModelUnavailable, ValueError, TypeError):
         raise HTTPException(502, '需求解析服务暂时不可用或返回无效条件，请稍后重试。') from None
@@ -410,8 +431,8 @@ def parse_item(raw: str, settings: Settings, observer=None, *, variant='A', allo
     try:
         with model_operation('item_parse'):
             return output.model_validate(chat_json(
-                system, {'description': raw}, settings,
-                **({'observer': observer} if observer is not None else {})))
+                system, {'description': raw}, settings, observer=observer,
+                schema=output, attempts=2, node='item_parse'))
     except (ModelUnavailable, ValueError, TypeError):
         if not allow_local_fallback:
             raise

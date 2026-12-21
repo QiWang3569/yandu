@@ -264,7 +264,6 @@ class DealAction(StrictModel):
 
 class IntentComplete(StrictModel):
     item_id: str | None = None
-    source: Literal['notification', 'catalog'] = 'notification'
 
 
 class AnnouncementCreate(StrictModel):

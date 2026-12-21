@@ -1,0 +1,247 @@
+{
+  "dataset_version": "2026-12-05-v5",
+  "dataset_sha": {
+    "item_text_1_1.jsonl": "48bb74c978fd9c2c85a45f293ad3f1dedce80f42a60acfd4cd01e58ad91a83f2",
+    "vision_1_2.jsonl": "cde496d28843c4705f5f30aa4983d02eaae44233df3338272a6b217961bc1025",
+    "intent_2_1.jsonl": "c7708d090ab8b259f8ba035db6d6fefe2d6ee04a663487cc075f01206860e271",
+    "recall_2_3.jsonl": "c93ed7b3d2d0116de8fd38509045a9637a46f6368dfc5527dbd13f2e4bf4e0de",
+    "review_2_4.jsonl": "28cc93bcd8f3eb37d70d2b19be4a5e161a52280c6deb24541ec7552fc659922a",
+    "concepts_1_4.jsonl": "a61031c068390d7621dd5d8d3fcbfc2ed06c13d7df5ee0c0a8b30c7356bbae80",
+    "items_pool_2_3.jsonl": "1b42b244244b3b33997382075496b4eb08475da5efa888c5e1b209a8190e3e2c",
+    "images/1.2-001.jpg": "c0d3c5070700e6a53bfaab8b3e8f555b79836417c5adf44f1f2d8373db54f644",
+    "images/1.2-002.jpg": "35c869968a93bc6dab0436742531e75c17129ea40692b791564995235aa445d4",
+    "images/1.2-003.jpg": "3e4030f41ef0d855947ba8f5e61f45c72517740fe6d4e6941082ad1794980ea7",
+    "images/1.2-004.jpg": "16d0d0395a84352feafc3dc7040d37b79a255fe202783eed3cdbee7c71609f0b",
+    "images/1.2-005.jpg": "428f7983f7dec3b34c816eed198577c8ddcfa6d6275f3086eed5742769e09a29",
+    "images/1.2-006.jpg": "076794e2216243af2a34f5312826b89aea481edf7c184b33a0c5fb54765dd8d6",
+    "images/1.2-007.jpg": "c0e98253d98272852d5849979234578997590f0a5a0fd298b38b389fa33be38a",
+    "images/1.2-008.jpg": "5ef198259c70d915d2a0382089f3db07499a606fe76c2851a0ae1e512b675522",
+    "images/1.2-009.jpg": "1f368e3c7da26f25fe782fff0b0691bdca56612bfa219ca3ed72174a46e68569",
+    "images/1.2-010.jpg": "cf6f680b17f639fdbed4abb5fda8ff14c87f2821fd4cc359a7d801cd71baae1b",
+    "images/1.2-011.jpg": "7d5761d6b59ea99974c7023421e43b32514ee6a591764d3eb6e79d169205887c",
+    "images/1.2-012.jpg": "cffb9619b88b312a9d0a0a9ca5559d868fc2de62ee47164be8c450ab2c2363cf",
+    "images/1.2-013.jpg": "6e4d5427bf1f0aab7ff3d8590c18ecfd21685187323c17a4e93efcdcdbd3b989",
+    "images/1.2-014.jpg": "5e5d6cda8393120f2e5a5a68802b8f46b1c2e5745e756461e97965a4f888cd0b",
+    "images/1.2-015.jpg": "428f8368b3a3766bd4d049bcd835e71c8cc1ec383b5833029601ec7a1c86508a"
+  },
+  "dataset_purpose": "regression_only",
+  "dataset_verified": true,
+  "git_sha": "0789770bccf53cd3c3d1b83509f472b8daca7848",
+  "git_dirty": true,
+  "prompt_versions": {
+    "1.1": "item-2",
+    "1.2": "vision-publish-3",
+    "2.1": "intent-3",
+    "2.3": "app-retrieval-1",
+    "2.4": "review-2",
+    "1.4": "concept-3"
+  },
+  "models": {
+    "text": [
+      {
+        "id": "text-primary",
+        "model": "deepseek/deepseek-v4.1-flash",
+        "pricing": {
+          "price_model": "deepseek/deepseek-v4.1-flash",
+          "provider": "qiniu"
+        }
+      }
+    ],
+    "vision": [
+      {
+        "id": "vision-primary",
+        "model": "qwen/qwen3.7-flash",
+        "pricing": {
+          "price_model": "qwen/qwen3.7-flash",
+          "provider": "qiniu"
+        }
+      }
+    ]
+  },
+  "request_plan": {
+    "estimated_model_calls": 111,
+    "max_model_calls": 378,
+    "attempts": 3,
+    "internal_vision_attempts": 2,
+    "plan": [
+      {
+        "node": "1.1",
+        "candidate": "text-primary",
+        "calls": 20,
+        "max_calls": 60
+      },
+      {
+        "node": "1.2",
+        "candidate": "vision-primary",
+        "calls": 15,
+        "max_calls": 90
+      },
+      {
+        "node": "2.1",
+        "candidate": "text-primary",
+        "calls": 30,
+        "max_calls": 90
+      },
+      {
+        "node": "2.4",
+        "candidate": "text-primary",
+        "calls": 30,
+        "max_calls": 90
+      },
+      {
+        "node": "1.4",
+        "candidate": "text-primary",
+        "calls": 16,
+        "max_calls": 48
+      }
+    ]
+  },
+  "max_calls": null,
+  "cost_accounting": "requests-1",
+  "unavailable": [],
+  "fixture": false,
+  "offline": false,
+  "split": "all",
+  "generated_at": "2026-12-21T07:55:31.850851+00:00",
+  "thresholds": {
+    "schema": 1,
+    "global": {
+      "valid_rate": {
+        "min": 0.98,
+        "hard": true
+      }
+    },
+    "1.1": {
+      "field_macro_f1": {
+        "min": 0.85,
+        "hard": true
+      },
+      "clarification_accuracy": {
+        "min": 0.8,
+        "hard": false
+      },
+      "p95_latency_ms": {
+        "max": 20000,
+        "hard": true
+      }
+    },
+    "1.2": {
+      "status_accuracy": {
+        "min": 0.8,
+        "hard": true
+      },
+      "category_accuracy": {
+        "min": 0.8,
+        "hard": true
+      },
+      "unsupported_attribute_rate": {
+        "max": 0.05,
+        "hard": true
+      },
+      "p95_latency_ms": {
+        "max": 30000,
+        "hard": true
+      }
+    },
+    "2.1": {
+      "field_macro_f1": {
+        "min": 0.85,
+        "hard": true
+      },
+      "hard_field_exact": {
+        "min": 0.9,
+        "hard": true
+      },
+      "quote_recall": {
+        "min": 0.95,
+        "hard": true
+      },
+      "injection_structure_rate": {
+        "min": 1.0,
+        "hard": true
+      },
+      "p95_latency_ms": {
+        "max": 20000,
+        "hard": true
+      }
+    },
+    "2.3": {
+      "display_missed_count": {
+        "max": 0,
+        "hard": true
+      },
+      "display_forbidden_count": {
+        "max": 0,
+        "hard": true
+      },
+      "display_weak_as_exact_count": {
+        "max": 0,
+        "hard": false
+      },
+      "buyer_missed_count": {
+        "max": 0,
+        "hard": false
+      },
+      "recall_at_10": {
+        "min": 0.8,
+        "hard": true
+      },
+      "p95_latency_ms": {
+        "max": 5000,
+        "hard": false
+      }
+    },
+    "1.4": {
+      "schema_valid_rate": {
+        "min": 0.98,
+        "hard": true
+      },
+      "accept_accuracy": {
+        "min": 0.8,
+        "hard": true
+      },
+      "family_f1": {
+        "min": 0.7,
+        "hard": true
+      },
+      "alias_f1": {
+        "min": 0.7,
+        "hard": true
+      },
+      "evidence_grounded_rate": {
+        "min": 1.0,
+        "hard": true
+      },
+      "p95_latency_ms": {
+        "max": 20000,
+        "hard": true
+      }
+    },
+    "2.4": {
+      "verdict_accuracy": {
+        "min": 0.8,
+        "hard": false
+      },
+      "match_recall": {
+        "min": 0.85,
+        "hard": true
+      },
+      "grounding_rate": {
+        "min": 1.0,
+        "hard": true
+      },
+      "exclusion_false_accept": {
+        "max": 0,
+        "hard": true
+      },
+      "preference_only_reject": {
+        "max": 0,
+        "hard": true
+      },
+      "p95_latency_ms": {
+        "max": 20000,
+        "hard": true
+      }
+    }
+  }
+}

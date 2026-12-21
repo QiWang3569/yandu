@@ -56,7 +56,9 @@ def evaluate(case, profile, key, *, client=None, sleep=time.sleep, vision_images
               'prompt_hash': None}
     remote = RemoteClient(profile, key, client=client, sleep=sleep) if profile['mode'] == 'remote' else None
 
-    def observed_chat(system, payload, ignored_settings, max_tokens=2500):
+    def observed_chat(system, payload, ignored_settings, max_tokens=2500, observer=None, *,
+                      schema=None, validator=None, attempts=1, node=None):
+        # RemoteClient owns model selection, retry limits and accounting for this profile.
         result['prompt_hash'] = digest({'system': system, 'max_tokens': profile.get('max_tokens') or max_tokens,
                                        'response_format': 'json_object'})
         try:
@@ -64,16 +66,22 @@ def evaluate(case, profile, key, *, client=None, sleep=time.sleep, vision_images
             # A deep copy keeps Pydantic guards from changing the preserved raw response.
             result['raw_output'] = copy.deepcopy(raw)
             if case['task'] in {'intent_parse', 'wanted_parse'}:
-                parsed = ParsedIntent.model_validate(raw)
+                if 'conditions' in raw:
+                    parsed, _ = services.flatten_intent(schema.model_validate(raw), case['input']['text'])
+                else:
+                    parsed = ParsedIntent.model_validate(raw)
                 if case['task'] == 'wanted_parse':
                     projected = services.parse_wanted(case['input']['text'], settings, parser=lambda *_: parsed)
                     result['raw_score_output'] = projected.model_dump(mode='json')
                 else:
-                    result['raw_score_output'] = copy.deepcopy(raw)
+                    result['raw_score_output'] = (parsed.model_dump(mode='json') if 'conditions' in raw
+                                                  else copy.deepcopy(raw))
                 return copy.deepcopy(structured_intent(raw))
             if case['task'] == 'item_parse':
-                ParsedItem.model_validate(raw)
+                (schema or ParsedItem).model_validate(raw)
             result['raw_score_output'] = copy.deepcopy(raw)
+            if validator is not None:
+                return validator(copy.deepcopy(raw))
             return copy.deepcopy(raw)
         except CallFailure as exc:
             result['error'] = exc.code

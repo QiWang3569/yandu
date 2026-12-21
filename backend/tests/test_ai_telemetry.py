@@ -6,7 +6,7 @@ from sqlalchemy import select
 
 from app import reminder_metrics
 from app.config import Settings
-from app.models import TelemetryEvent, User, now
+from app.models import Intent, Notification, TelemetryEvent, User, now
 from app.password_auth import hash_password
 from app.telemetry import experiment_variant, record_event
 from conftest import intent, login, publish
@@ -87,8 +87,11 @@ def test_report_and_audit_exclude_demo_activity_when_demo_is_disabled(client, ap
 
     def complete_task():
         task = intent(client).json()['intent']['id']
-        assert client.post(f'/api/v1/intents/{task}/complete',
-                           json={'item_id': 'sample-1', 'source': 'catalog'}).is_success
+        with app.state.session_factory.begin() as db:
+            if not db.scalar(select(Notification.id).where(Notification.intent_id == task, Notification.item_id == 'sample-1')):
+                buyer_id = db.scalar(select(Intent.buyer_id).where(Intent.id == task))
+                db.add(Notification(buyer_id=buyer_id, intent_id=task, item_id='sample-1', score=1, reason='测试匹配'))
+        assert client.post(f'/api/v1/intents/{task}/complete', json={'item_id': 'sample-1'}).is_success
         return task
 
     demo_task = complete_task()

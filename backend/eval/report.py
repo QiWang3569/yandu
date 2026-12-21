@@ -47,6 +47,9 @@ def render_summary(manifest, runs, checks):
         lines.append('Regression only. Both partitions reuse previously inspected examples. '
                      'The split named `sealed_test` is exposed and unsuitable for independent model selection.')
         lines.append('')
+    if manifest.get('dataset_purpose') == 'independent_final_test':
+        lines.append('Independent final test frozen before a single run; not used for prompt or threshold tuning.')
+        lines.append('')
     lines.append(f"- dataset version: `{manifest.get('dataset_version')}`")
     lines.append(f"- dataset verified: `{manifest.get('dataset_verified')}`")
     lines.append(f"- git sha: `{manifest.get('git_sha')}`")

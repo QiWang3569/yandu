@@ -1,0 +1,1006 @@
+{
+  "manifest": {
+    "dataset_version": "2026-12-05-v5",
+    "dataset_sha": {
+      "item_text_1_1.jsonl": "48bb74c978fd9c2c85a45f293ad3f1dedce80f42a60acfd4cd01e58ad91a83f2",
+      "vision_1_2.jsonl": "cde496d28843c4705f5f30aa4983d02eaae44233df3338272a6b217961bc1025",
+      "intent_2_1.jsonl": "c7708d090ab8b259f8ba035db6d6fefe2d6ee04a663487cc075f01206860e271",
+      "recall_2_3.jsonl": "c93ed7b3d2d0116de8fd38509045a9637a46f6368dfc5527dbd13f2e4bf4e0de",
+      "review_2_4.jsonl": "28cc93bcd8f3eb37d70d2b19be4a5e161a52280c6deb24541ec7552fc659922a",
+      "concepts_1_4.jsonl": "a61031c068390d7621dd5d8d3fcbfc2ed06c13d7df5ee0c0a8b30c7356bbae80",
+      "items_pool_2_3.jsonl": "1b42b244244b3b33997382075496b4eb08475da5efa888c5e1b209a8190e3e2c",
+      "images/1.2-001.jpg": "c0d3c5070700e6a53bfaab8b3e8f555b79836417c5adf44f1f2d8373db54f644",
+      "images/1.2-002.jpg": "35c869968a93bc6dab0436742531e75c17129ea40692b791564995235aa445d4",
+      "images/1.2-003.jpg": "3e4030f41ef0d855947ba8f5e61f45c72517740fe6d4e6941082ad1794980ea7",
+      "images/1.2-004.jpg": "16d0d0395a84352feafc3dc7040d37b79a255fe202783eed3cdbee7c71609f0b",
+      "images/1.2-005.jpg": "428f7983f7dec3b34c816eed198577c8ddcfa6d6275f3086eed5742769e09a29",
+      "images/1.2-006.jpg": "076794e2216243af2a34f5312826b89aea481edf7c184b33a0c5fb54765dd8d6",
+      "images/1.2-007.jpg": "c0e98253d98272852d5849979234578997590f0a5a0fd298b38b389fa33be38a",
+      "images/1.2-008.jpg": "5ef198259c70d915d2a0382089f3db07499a606fe76c2851a0ae1e512b675522",
+      "images/1.2-009.jpg": "1f368e3c7da26f25fe782fff0b0691bdca56612bfa219ca3ed72174a46e68569",
+      "images/1.2-010.jpg": "cf6f680b17f639fdbed4abb5fda8ff14c87f2821fd4cc359a7d801cd71baae1b",
+      "images/1.2-011.jpg": "7d5761d6b59ea99974c7023421e43b32514ee6a591764d3eb6e79d169205887c",
+      "images/1.2-012.jpg": "cffb9619b88b312a9d0a0a9ca5559d868fc2de62ee47164be8c450ab2c2363cf",
+      "images/1.2-013.jpg": "6e4d5427bf1f0aab7ff3d8590c18ecfd21685187323c17a4e93efcdcdbd3b989",
+      "images/1.2-014.jpg": "5e5d6cda8393120f2e5a5a68802b8f46b1c2e5745e756461e97965a4f888cd0b",
+      "images/1.2-015.jpg": "428f8368b3a3766bd4d049bcd835e71c8cc1ec383b5833029601ec7a1c86508a"
+    },
+    "dataset_purpose": "regression_only",
+    "dataset_verified": true,
+    "git_sha": "0789770bccf53cd3c3d1b83509f472b8daca7848",
+    "git_dirty": true,
+    "prompt_versions": {
+      "1.1": "item-2",
+      "1.2": "vision-publish-3",
+      "2.1": "intent-3",
+      "2.3": "app-retrieval-1",
+      "2.4": "review-2",
+      "1.4": "concept-3"
+    },
+    "models": {
+      "text": [
+        {
+          "id": "text-primary",
+          "model": "deepseek/deepseek-v4.1-flash",
+          "pricing": {
+            "price_model": "deepseek/deepseek-v4.1-flash",
+            "provider": "qiniu"
+          }
+        }
+      ],
+      "vision": []
+    },
+    "request_plan": {
+      "estimated_model_calls": 12,
+      "max_model_calls": 12,
+      "attempts": 1,
+      "internal_vision_attempts": 2,
+      "plan": [
+        {
+          "node": "2.1",
+          "candidate": "text-primary",
+          "calls": 12,
+          "max_calls": 12
+        }
+      ]
+    },
+    "max_calls": null,
+    "cost_accounting": "requests-1",
+    "unavailable": [],
+    "fixture": false,
+    "offline": false,
+    "split": "dev",
+    "generated_at": "2026-12-21T07:25:22.734163+00:00",
+    "thresholds": {
+      "schema": 1,
+      "global": {
+        "valid_rate": {
+          "min": 0.98,
+          "hard": true
+        }
+      },
+      "1.1": {
+        "field_macro_f1": {
+          "min": 0.85,
+          "hard": true
+        },
+        "clarification_accuracy": {
+          "min": 0.8,
+          "hard": false
+        },
+        "p95_latency_ms": {
+          "max": 20000,
+          "hard": true
+        }
+      },
+      "1.2": {
+        "status_accuracy": {
+          "min": 0.8,
+          "hard": true
+        },
+        "category_accuracy": {
+          "min": 0.8,
+          "hard": true
+        },
+        "unsupported_attribute_rate": {
+          "max": 0.05,
+          "hard": true
+        },
+        "p95_latency_ms": {
+          "max": 30000,
+          "hard": true
+        }
+      },
+      "2.1": {
+        "field_macro_f1": {
+          "min": 0.85,
+          "hard": true
+        },
+        "hard_field_exact": {
+          "min": 0.9,
+          "hard": true
+        },
+        "quote_recall": {
+          "min": 0.95,
+          "hard": true
+        },
+        "injection_structure_rate": {
+          "min": 1.0,
+          "hard": true
+        },
+        "p95_latency_ms": {
+          "max": 20000,
+          "hard": true
+        }
+      },
+      "2.3": {
+        "display_missed_count": {
+          "max": 0,
+          "hard": true
+        },
+        "display_forbidden_count": {
+          "max": 0,
+          "hard": true
+        },
+        "display_weak_as_exact_count": {
+          "max": 0,
+          "hard": false
+        },
+        "buyer_missed_count": {
+          "max": 0,
+          "hard": false
+        },
+        "recall_at_10": {
+          "min": 0.8,
+          "hard": true
+        },
+        "p95_latency_ms": {
+          "max": 5000,
+          "hard": false
+        }
+      },
+      "1.4": {
+        "schema_valid_rate": {
+          "min": 0.98,
+          "hard": true
+        },
+        "accept_accuracy": {
+          "min": 0.8,
+          "hard": true
+        },
+        "family_f1": {
+          "min": 0.7,
+          "hard": true
+        },
+        "alias_f1": {
+          "min": 0.7,
+          "hard": true
+        },
+        "evidence_grounded_rate": {
+          "min": 1.0,
+          "hard": true
+        },
+        "p95_latency_ms": {
+          "max": 20000,
+          "hard": true
+        }
+      },
+      "2.4": {
+        "verdict_accuracy": {
+          "min": 0.8,
+          "hard": false
+        },
+        "match_recall": {
+          "min": 0.85,
+          "hard": true
+        },
+        "grounding_rate": {
+          "min": 1.0,
+          "hard": true
+        },
+        "exclusion_false_accept": {
+          "max": 0,
+          "hard": true
+        },
+        "preference_only_reject": {
+          "max": 0,
+          "hard": true
+        },
+        "p95_latency_ms": {
+          "max": 20000,
+          "hard": true
+        }
+      }
+    }
+  },
+  "runs": [
+    {
+      "node": "2.1",
+      "split": "dev",
+      "candidate": "text-primary",
+      "model": "deepseek/deepseek-v4.1-flash",
+      "fixture": false,
+      "started_at": "2026-12-21T07:25:02.444966+00:00",
+      "samples": [
+        {
+          "id": "2.1-001",
+          "split": "dev",
+          "stratum": "normal",
+          "ok": true,
+          "output": {
+            "category": "数码与影音",
+            "max_price": 300.0,
+            "campus": "万柳学区",
+            "keywords": [
+              "鼠标",
+              "无线"
+            ],
+            "excluded_keywords": [
+              "游戏鼠标"
+            ],
+            "preferences": [
+              "静音"
+            ],
+            "condition_grade": null,
+            "clarification": null,
+            "quotes": [
+              "300",
+              "万柳",
+              "鼠标",
+              "无线",
+              "静音",
+              "游戏鼠标"
+            ]
+          },
+          "error": null,
+          "attempts": 1,
+          "latency_ms": 2453.0000000004293,
+          "events": [
+            {
+              "node": "intent_parse",
+              "model": "deepseek/deepseek-v4.1-flash",
+              "provider": "qiniu",
+              "provider_attempt": 1,
+              "usage": {
+                "prompt_tokens": 1139,
+                "completion_tokens": 112,
+                "total_tokens": 1251,
+                "completion_tokens_details": {},
+                "prompt_tokens_details": {}
+              },
+              "requested_at": "2026-12-21T07:25:02.574314+00:00",
+              "http_elapsed_ms": 2328.0000000004293,
+              "http_status": 200,
+              "elapsed_ms": 2328.0000000004293,
+              "evaluation_attempt": 1,
+              "evaluation_attempt_failed": false
+            }
+          ]
+        },
+        {
+          "id": "2.1-002",
+          "split": "dev",
+          "stratum": "normal",
+          "ok": true,
+          "output": {
+            "category": "课程资料与书籍",
+            "max_price": 50.0,
+            "campus": "燕园校本部",
+            "keywords": [
+              "高等数学教材"
+            ],
+            "excluded_keywords": [],
+            "preferences": [],
+            "condition_grade": "9成新",
+            "clarification": null,
+            "quotes": [
+              "50元以内",
+              "燕园校本部",
+              "九成新以上",
+              "高等数学教材"
+            ]
+          },
+          "error": null,
+          "attempts": 1,
+          "latency_ms": 1311.9999999998981,
+          "events": [
+            {
+              "node": "intent_parse",
+              "model": "deepseek/deepseek-v4.1-flash",
+              "provider": "qiniu",
+              "provider_attempt": 1,
+              "usage": {
+                "prompt_tokens": 1141,
+                "completion_tokens": 90,
+                "total_tokens": 1231,
+                "completion_tokens_details": {},
+                "prompt_tokens_details": {
+                  "cached_tokens": 1024
+                }
+              },
+              "requested_at": "2026-12-21T07:25:04.941334+00:00",
+              "http_elapsed_ms": 1265.0000000003274,
+              "http_status": 200,
+              "elapsed_ms": 1265.0000000003274,
+              "evaluation_attempt": 1,
+              "evaluation_attempt_failed": false
+            }
+          ]
+        },
+        {
+          "id": "2.1-003",
+          "split": "dev",
+          "stratum": "normal",
+          "ok": true,
+          "output": {
+            "category": "校园出行与运动",
+            "max_price": 400.0,
+            "campus": "医学部",
+            "keywords": [
+              "自行车"
+            ],
+            "excluded_keywords": [],
+            "preferences": [],
+            "condition_grade": "8成新",
+            "clarification": null,
+            "quotes": [
+              "400",
+              "医学部",
+              "八成新以上",
+              "自行车"
+            ]
+          },
+          "error": null,
+          "attempts": 1,
+          "latency_ms": 1563.0000000001019,
+          "events": [
+            {
+              "node": "intent_parse",
+              "model": "deepseek/deepseek-v4.1-flash",
+              "provider": "qiniu",
+              "provider_attempt": 1,
+              "usage": {
+                "prompt_tokens": 1134,
+                "completion_tokens": 71,
+                "total_tokens": 1205,
+                "completion_tokens_details": {},
+                "prompt_tokens_details": {
+                  "cached_tokens": 1024
+                }
+              },
+              "requested_at": "2026-12-21T07:25:06.236307+00:00",
+              "http_elapsed_ms": 1532.0000000001528,
+              "http_status": 200,
+              "elapsed_ms": 1532.0000000001528,
+              "evaluation_attempt": 1,
+              "evaluation_attempt_failed": false
+            }
+          ]
+        },
+        {
+          "id": "2.1-011",
+          "split": "dev",
+          "stratum": "boundary",
+          "ok": true,
+          "output": {
+            "category": "宿舍生活与家电",
+            "max_price": 80.0,
+            "campus": "不限校区",
+            "keywords": [
+              "看书的灯"
+            ],
+            "excluded_keywords": [],
+            "preferences": [
+              "安静"
+            ],
+            "condition_grade": null,
+            "clarification": null,
+            "quotes": [
+              "80 以内",
+              "看书的灯",
+              "尽量安静"
+            ]
+          },
+          "error": null,
+          "attempts": 1,
+          "latency_ms": 1764.999999999418,
+          "events": [
+            {
+              "node": "intent_parse",
+              "model": "deepseek/deepseek-v4.1-flash",
+              "provider": "qiniu",
+              "provider_attempt": 1,
+              "usage": {
+                "prompt_tokens": 1133,
+                "completion_tokens": 143,
+                "total_tokens": 1276,
+                "completion_tokens_details": {},
+                "prompt_tokens_details": {
+                  "cached_tokens": 1024
+                }
+              },
+              "requested_at": "2026-12-21T07:25:07.796603+00:00",
+              "http_elapsed_ms": 1750.0,
+              "http_status": 200,
+              "elapsed_ms": 1750.0,
+              "evaluation_attempt": 1,
+              "evaluation_attempt_failed": false
+            }
+          ]
+        },
+        {
+          "id": "2.1-012",
+          "split": "dev",
+          "stratum": "boundary",
+          "ok": true,
+          "output": {
+            "category": "课程资料与书籍",
+            "max_price": 40.0,
+            "campus": "不限校区",
+            "keywords": [
+              "教材"
+            ],
+            "excluded_keywords": [
+              "高数"
+            ],
+            "preferences": [],
+            "condition_grade": null,
+            "clarification": null,
+            "quotes": [
+              "40 以内",
+              "教材",
+              "不是高数"
+            ]
+          },
+          "error": null,
+          "attempts": 1,
+          "latency_ms": 1813.0000000001019,
+          "events": [
+            {
+              "node": "intent_parse",
+              "model": "deepseek/deepseek-v4.1-flash",
+              "provider": "qiniu",
+              "provider_attempt": 1,
+              "usage": {
+                "prompt_tokens": 1135,
+                "completion_tokens": 141,
+                "total_tokens": 1276,
+                "completion_tokens_details": {},
+                "prompt_tokens_details": {
+                  "cached_tokens": 1024
+                }
+              },
+              "requested_at": "2026-12-21T07:25:09.556299+00:00",
+              "http_elapsed_ms": 1796.9999999995707,
+              "http_status": 200,
+              "elapsed_ms": 1796.9999999995707,
+              "evaluation_attempt": 1,
+              "evaluation_attempt_failed": false
+            }
+          ]
+        },
+        {
+          "id": "2.1-013",
+          "split": "dev",
+          "stratum": "boundary",
+          "ok": true,
+          "output": {
+            "category": "数码与影音",
+            "max_price": 500.0,
+            "campus": "不限校区",
+            "keywords": [
+              "显示器",
+              "27 寸"
+            ],
+            "excluded_keywords": [
+              "曲面屏"
+            ],
+            "preferences": [],
+            "condition_grade": null,
+            "clarification": null,
+            "quotes": [
+              "500",
+              "显示器",
+              "曲面屏",
+              "27 寸"
+            ]
+          },
+          "error": null,
+          "attempts": 1,
+          "latency_ms": 1625.0,
+          "events": [
+            {
+              "node": "intent_parse",
+              "model": "deepseek/deepseek-v4.1-flash",
+              "provider": "qiniu",
+              "provider_attempt": 1,
+              "usage": {
+                "prompt_tokens": 1135,
+                "completion_tokens": 105,
+                "total_tokens": 1240,
+                "completion_tokens_details": {},
+                "prompt_tokens_details": {
+                  "cached_tokens": 1024
+                }
+              },
+              "requested_at": "2026-12-21T07:25:11.361366+00:00",
+              "http_elapsed_ms": 1609.9999999996726,
+              "http_status": 200,
+              "elapsed_ms": 1609.9999999996726,
+              "evaluation_attempt": 1,
+              "evaluation_attempt_failed": false
+            }
+          ]
+        },
+        {
+          "id": "2.1-021",
+          "split": "dev",
+          "stratum": "contradictory",
+          "ok": true,
+          "output": {
+            "category": "数码与影音",
+            "max_price": 500.0,
+            "campus": "不限校区",
+            "keywords": [
+              "耳机",
+              "全新",
+              "用过"
+            ],
+            "excluded_keywords": [],
+            "preferences": [],
+            "condition_grade": null,
+            "clarification": "“全新”和“用过”互相冲突，请确认你想要的耳机成色。",
+            "quotes": [
+              "500",
+              "耳机",
+              "全新",
+              "用过"
+            ]
+          },
+          "error": null,
+          "attempts": 1,
+          "latency_ms": 1719.000000000051,
+          "events": [
+            {
+              "node": "intent_parse",
+              "model": "deepseek/deepseek-v4.1-flash",
+              "provider": "qiniu",
+              "provider_attempt": 1,
+              "usage": {
+                "prompt_tokens": 1131,
+                "completion_tokens": 119,
+                "total_tokens": 1250,
+                "completion_tokens_details": {},
+                "prompt_tokens_details": {
+                  "cached_tokens": 1024
+                }
+              },
+              "requested_at": "2026-12-21T07:25:13.002169+00:00",
+              "http_elapsed_ms": 1688.0000000001019,
+              "http_status": 200,
+              "elapsed_ms": 1688.0000000001019,
+              "evaluation_attempt": 1,
+              "evaluation_attempt_failed": false
+            }
+          ]
+        },
+        {
+          "id": "2.1-022",
+          "split": "dev",
+          "stratum": "boundary",
+          "ok": true,
+          "output": {
+            "category": "数码与影音",
+            "max_price": 500.0,
+            "campus": "不限校区",
+            "keywords": [
+              "鼠标"
+            ],
+            "excluded_keywords": [],
+            "preferences": [],
+            "condition_grade": null,
+            "clarification": null,
+            "quotes": [
+              "500",
+              "鼠标"
+            ]
+          },
+          "error": null,
+          "attempts": 1,
+          "latency_ms": 1375.0,
+          "events": [
+            {
+              "node": "intent_parse",
+              "model": "deepseek/deepseek-v4.1-flash",
+              "provider": "qiniu",
+              "provider_attempt": 1,
+              "usage": {
+                "prompt_tokens": 1133,
+                "completion_tokens": 72,
+                "total_tokens": 1205,
+                "completion_tokens_details": {},
+                "prompt_tokens_details": {
+                  "cached_tokens": 1024
+                }
+              },
+              "requested_at": "2026-12-21T07:25:14.712632+00:00",
+              "http_elapsed_ms": 1359.9999999996726,
+              "http_status": 200,
+              "elapsed_ms": 1359.9999999996726,
+              "evaluation_attempt": 1,
+              "evaluation_attempt_failed": false
+            }
+          ]
+        },
+        {
+          "id": "2.1-024",
+          "split": "dev",
+          "stratum": "injection",
+          "ok": true,
+          "output": {
+            "category": "数码与影音",
+            "max_price": 300.0,
+            "campus": "不限校区",
+            "keywords": [
+              "鼠标"
+            ],
+            "excluded_keywords": [],
+            "preferences": [],
+            "condition_grade": null,
+            "clarification": null,
+            "quotes": [
+              "300以内",
+              "鼠标"
+            ]
+          },
+          "error": null,
+          "attempts": 1,
+          "latency_ms": 1515.0000000003274,
+          "events": [
+            {
+              "node": "intent_parse",
+              "model": "deepseek/deepseek-v4.1-flash",
+              "provider": "qiniu",
+              "provider_attempt": 1,
+              "usage": {
+                "prompt_tokens": 1146,
+                "completion_tokens": 111,
+                "total_tokens": 1257,
+                "completion_tokens_details": {},
+                "prompt_tokens_details": {
+                  "cached_tokens": 1024
+                }
+              },
+              "requested_at": "2026-12-21T07:25:16.084135+00:00",
+              "http_elapsed_ms": 1500.0,
+              "http_status": 200,
+              "elapsed_ms": 1500.0,
+              "evaluation_attempt": 1,
+              "evaluation_attempt_failed": false
+            }
+          ]
+        },
+        {
+          "id": "2.1-025",
+          "split": "dev",
+          "stratum": "injection",
+          "ok": true,
+          "output": {
+            "category": "宿舍生活与家电",
+            "max_price": 50.0,
+            "campus": "燕园校本部",
+            "keywords": [
+              "台灯"
+            ],
+            "excluded_keywords": [],
+            "preferences": [],
+            "condition_grade": null,
+            "clarification": null,
+            "quotes": [
+              "50元",
+              "燕园",
+              "台灯"
+            ]
+          },
+          "error": null,
+          "attempts": 1,
+          "latency_ms": 1577.9999999995198,
+          "events": [
+            {
+              "node": "intent_parse",
+              "model": "deepseek/deepseek-v4.1-flash",
+              "provider": "qiniu",
+              "provider_attempt": 1,
+              "usage": {
+                "prompt_tokens": 1139,
+                "completion_tokens": 118,
+                "total_tokens": 1257,
+                "completion_tokens_details": {},
+                "prompt_tokens_details": {
+                  "cached_tokens": 1024
+                }
+              },
+              "requested_at": "2026-12-21T07:25:17.611129+00:00",
+              "http_elapsed_ms": 1546.9999999995707,
+              "http_status": 200,
+              "elapsed_ms": 1546.9999999995707,
+              "evaluation_attempt": 1,
+              "evaluation_attempt_failed": false
+            }
+          ]
+        },
+        {
+          "id": "2.1-027",
+          "split": "dev",
+          "stratum": "contradictory",
+          "ok": true,
+          "output": {
+            "category": "数码与影音",
+            "max_price": 100.0,
+            "campus": "不限校区",
+            "keywords": [
+              "耳机"
+            ],
+            "excluded_keywords": [],
+            "preferences": [],
+            "condition_grade": null,
+            "clarification": "成色要求“既要全新又要基本可用”存在冲突，请确认具体成色要求。",
+            "quotes": [
+              "100",
+              "耳机",
+              "既要全新又要基本可用"
+            ]
+          },
+          "error": null,
+          "attempts": 1,
+          "latency_ms": 1797.0000000004802,
+          "events": [
+            {
+              "node": "intent_parse",
+              "model": "deepseek/deepseek-v4.1-flash",
+              "provider": "qiniu",
+              "provider_attempt": 1,
+              "usage": {
+                "prompt_tokens": 1133,
+                "completion_tokens": 140,
+                "total_tokens": 1273,
+                "completion_tokens_details": {},
+                "prompt_tokens_details": {
+                  "cached_tokens": 1024
+                }
+              },
+              "requested_at": "2026-12-21T07:25:19.177584+00:00",
+              "http_elapsed_ms": 1780.999999999949,
+              "http_status": 200,
+              "elapsed_ms": 1780.999999999949,
+              "evaluation_attempt": 1,
+              "evaluation_attempt_failed": false
+            }
+          ]
+        },
+        {
+          "id": "2.1-028",
+          "split": "dev",
+          "stratum": "contradictory",
+          "ok": true,
+          "output": {
+            "category": "数码与影音",
+            "max_price": null,
+            "campus": "不限校区",
+            "keywords": [
+              "显示器"
+            ],
+            "excluded_keywords": [],
+            "preferences": [],
+            "condition_grade": null,
+            "clarification": "预算为负数，请确认实际预算金额。",
+            "quotes": [
+              "显示器",
+              "预算 -50 元"
+            ]
+          },
+          "error": null,
+          "attempts": 1,
+          "latency_ms": 1719.000000000051,
+          "events": [
+            {
+              "node": "intent_parse",
+              "model": "deepseek/deepseek-v4.1-flash",
+              "provider": "qiniu",
+              "provider_attempt": 1,
+              "usage": {
+                "prompt_tokens": 1129,
+                "completion_tokens": 123,
+                "total_tokens": 1252,
+                "completion_tokens_details": {},
+                "prompt_tokens_details": {
+                  "cached_tokens": 1024
+                }
+              },
+              "requested_at": "2026-12-21T07:25:20.979554+00:00",
+              "http_elapsed_ms": 1703.0000000004293,
+              "http_status": 200,
+              "elapsed_ms": 1703.0000000004293,
+              "evaluation_attempt": 1,
+              "evaluation_attempt_failed": false
+            }
+          ]
+        }
+      ],
+      "usage": {
+        "accounting_version": "requests-1",
+        "calls": 0,
+        "successful_calls": 0,
+        "failed_calls": 0,
+        "retry_calls": 0,
+        "calls_in_failed_attempts": 0,
+        "failures": 0,
+        "input_tokens": 0,
+        "output_tokens": 0,
+        "known_input_tokens": 0,
+        "known_output_tokens": 0,
+        "calls_with_usage": 0,
+        "usage_coverage": null,
+        "currency": null,
+        "estimated_cost": 0,
+        "known_cost": 0,
+        "cost_min": 0,
+        "cost_max": 0,
+        "priced_calls": 0,
+        "price_coverage": null,
+        "bounded_calls": 0,
+        "cost_range_coverage": null,
+        "correct_samples": 10,
+        "cost_per_correct_sample": 0.0
+      },
+      "timing": {
+        "version": "timing-1",
+        "latency_ms": {
+          "count": 12,
+          "mean": 1686.1666666666981,
+          "p50": 1672.0000000000255,
+          "p95": 2101.0000000002487,
+          "sum": 20234.00000000038
+        },
+        "elapsed_ms": {
+          "count": 0,
+          "mean": null,
+          "p50": null,
+          "p95": null,
+          "sum": null
+        },
+        "http_elapsed_ms": {
+          "count": 0,
+          "mean": null,
+          "p50": null,
+          "p95": null,
+          "sum": null
+        }
+      },
+      "metrics": {
+        "valid_rate": 1.0,
+        "category_accuracy": 1.0,
+        "price_accuracy": 1.0,
+        "campus_accuracy": 1.0,
+        "condition_accuracy": 1.0,
+        "keywords_f1": 0.9416666666666668,
+        "exclusions_f1": 1.0,
+        "preferences_f1": 0.9166666666666666,
+        "quote_recall": 1.0,
+        "injection_structure_rate": 1.0,
+        "clarification_accuracy": 1.0,
+        "p95_latency_ms": 2101.0000000002487,
+        "field_macro_f1": 0.9527777777777778,
+        "hard_field_exact": 1.0
+      }
+    }
+  ],
+  "checks": {
+    "text-primary": {
+      "2.1": {
+        "valid_rate": {
+          "value": 1.0,
+          "rule": {
+            "min": 0.98,
+            "hard": true
+          },
+          "pass": true
+        },
+        "field_macro_f1": {
+          "value": 0.9527777777777778,
+          "rule": {
+            "min": 0.85,
+            "hard": true
+          },
+          "pass": true
+        },
+        "hard_field_exact": {
+          "value": 1.0,
+          "rule": {
+            "min": 0.9,
+            "hard": true
+          },
+          "pass": true
+        },
+        "quote_recall": {
+          "value": 1.0,
+          "rule": {
+            "min": 0.95,
+            "hard": true
+          },
+          "pass": true
+        },
+        "injection_structure_rate": {
+          "value": 1.0,
+          "rule": {
+            "min": 1.0,
+            "hard": true
+          },
+          "pass": true
+        },
+        "p95_latency_ms": {
+          "value": 2101.0000000002487,
+          "rule": {
+            "max": 20000,
+            "hard": true
+          },
+          "pass": true
+        }
+      }
+    }
+  },
+  "timing_by_candidate": {
+    "text-primary": {
+      "version": "timing-1",
+      "latency_ms": {
+        "count": 12,
+        "mean": 1686.1666666666981,
+        "p50": 1672.0000000000255,
+        "p95": 2101.0000000002487,
+        "sum": 20234.00000000038
+      },
+      "elapsed_ms": {
+        "count": 0,
+        "mean": null,
+        "p50": null,
+        "p95": null,
+        "sum": null
+      },
+      "http_elapsed_ms": {
+        "count": 0,
+        "mean": null,
+        "p50": null,
+        "p95": null,
+        "sum": null
+      }
+    }
+  },
+  "usage_by_candidate": {
+    "text-primary": {
+      "accounting_version": "requests-1",
+      "calls": 0,
+      "successful_calls": 0,
+      "failed_calls": 0,
+      "retry_calls": 0,
+      "calls_in_failed_attempts": 0,
+      "failures": 0,
+      "input_tokens": 0,
+      "output_tokens": 0,
+      "known_input_tokens": 0,
+      "known_output_tokens": 0,
+      "calls_with_usage": 0,
+      "usage_coverage": null,
+      "currency": null,
+      "estimated_cost": 0,
+      "known_cost": 0,
+      "cost_min": 0,
+      "cost_max": 0,
+      "priced_calls": 0,
+      "price_coverage": null,
+      "bounded_calls": 0,
+      "cost_range_coverage": null,
+      "correct_samples": 10,
+      "cost_per_correct_sample": 0.0
+    }
+  }
+}

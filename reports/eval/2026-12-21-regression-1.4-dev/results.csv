@@ -1,0 +1,7 @@
+candidate,node,id,split,stratum,ok,error,latency_ms,output
+text-primary,1.4,1.4-001,dev,normal,True,,2078.0,"{""decision"": ""apply"", ""reason"": ""learned"", ""families"": [{""name"": ""裙子"", ""parent"": null, ""aliases"": [""半身裙""], ""specific_terms"": [""优衣库雪纺半身裙""]}], ""aliases"": [""半身裙""], ""evidence_grounded"": true, ""schema_valid"": true}"
+text-primary,1.4,1.4-002,dev,normal,True,,1547.0,"{""decision"": ""apply"", ""reason"": ""learned"", ""families"": [{""name"": ""平板电脑"", ""parent"": ""电脑"", ""aliases"": [""平板""], ""specific_terms"": [""iPad Air 5""]}], ""aliases"": [""平板""], ""evidence_grounded"": true, ""schema_valid"": true}"
+text-primary,1.4,1.4-003,dev,normal,True,,1297.0,"{""decision"": ""reject"", ""reason"": ""ungrounded_alias"", ""families"": [], ""aliases"": [], ""evidence_grounded"": true, ""schema_valid"": true}"
+text-primary,1.4,1.4-004,dev,normal,True,,1563.0,"{""decision"": ""reject"", ""reason"": ""ungrounded_alias"", ""families"": [], ""aliases"": [], ""evidence_grounded"": true, ""schema_valid"": true}"
+text-primary,1.4,1.4-005,dev,no_family,True,,1156.0,"{""decision"": ""apply"", ""reason"": ""no_family"", ""families"": [], ""aliases"": [], ""evidence_grounded"": true, ""schema_valid"": true}"
+text-primary,1.4,1.4-006,dev,ambiguous_alias,True,,1375.0,"{""decision"": ""apply"", ""reason"": ""learned"", ""families"": [{""name"": ""笔记本内页"", ""parent"": null, ""aliases"": [], ""specific_terms"": []}], ""aliases"": [], ""evidence_grounded"": true, ""schema_valid"": true}"

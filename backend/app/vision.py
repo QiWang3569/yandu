@@ -19,14 +19,56 @@ from pydantic import Field, ValidationError, field_validator, model_validator
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from .json_output import extract_json_object
 from .models import TelemetryEvent, Upload, User
 from .schemas import CATEGORIES, StrictModel
 from .telemetry import experiment_variant, record_event
 
 logger = logging.getLogger(__name__)
-PROMPT_VERSION = 'vision-publish-3'
+PROMPT_VERSION = 'vision-publish-4'
 Tag = Annotated[str, Field(min_length=1, max_length=30)]
 Question = Annotated[str, Field(min_length=1, max_length=200)]
+
+UNSUPPORTED_INFERENCE_TERMS = (
+    '几乎全新', '未拆封', '未开封', '基本可用', '九五新', '九成新', '八成新', '不锈钢', '铝合金',
+    '碳纤维', '人体工学', '全新', '密封', '95新', '99新', '9成新', '8成新', '金属', '塑料',
+    '皮质', '真皮', '皮革', '实木', '原木', '无线', '蓝牙', '有线', '降噪', '静音', '电动',
+    '曲面', '4K', 'USB', '游戏', '罗技',
+)
+_INFERENCE_PATTERN = re.compile(
+    '|'.join(re.escape(term) for term in sorted(UNSUPPORTED_INFERENCE_TERMS, key=len, reverse=True)),
+    re.IGNORECASE)
+
+
+def _scrub_inferences(text):
+    if text is None:
+        return None
+    cleaned = _INFERENCE_PATTERN.sub('', text)
+    cleaned = re.sub(r'\s{2,}', ' ', cleaned).strip()
+    cleaned = re.sub(r'^[，,、；;：:。.\s]+', '', cleaned)
+    cleaned = re.sub(r'(?<=[，,、；;：:])\s*[，,、；;：:]+', '', cleaned)
+    cleaned = re.sub(r'[，,、；;：:]+\s*(?=[。.])', '', cleaned)
+    cleaned = re.sub(r'[，,、；;：:]+\s*$', '', cleaned)
+    return cleaned
+
+
+def _scrub_title(title):
+    cleaned = _scrub_inferences(title)
+    return cleaned if cleaned and len(cleaned) >= 2 else None
+
+
+def _scrub_description(description):
+    cleaned = _scrub_inferences(description)
+    return cleaned if cleaned and len(cleaned) >= 5 else None
+
+
+def _scrub_tags(tags):
+    cleaned_tags = []
+    for tag in tags:
+        cleaned = _scrub_inferences(tag)
+        if cleaned and 1 <= len(cleaned) <= 30 and cleaned not in cleaned_tags:
+            cleaned_tags.append(cleaned)
+    return cleaned_tags[:8]
 
 
 class VisionRequest(StrictModel):
@@ -60,7 +102,9 @@ class VisionDraft(StrictModel):
 
     @model_validator(mode='after')
     def safe_empty_result(self):
-        self.tags = list(dict.fromkeys(self.tags))
+        self.title = _scrub_title(self.title)
+        self.description = _scrub_description(self.description)
+        self.tags = _scrub_tags(self.tags)
         if self.status == 'ready' and not any((self.title, self.description, self.category, self.tags)):
             self.status = 'unclear'
         if self.status != 'ready':
@@ -80,6 +124,13 @@ class VisionBatchItem(StrictModel):
     photo_indices: list[Annotated[int, Field(ge=1, le=3)]] = Field(min_length=1, max_length=3)
     uncertainties: list[Question] = Field(max_length=8)
     category_valid = field_validator('category')(classmethod(lambda cls, v: VisionDraft.valid_category(v)))
+
+    @model_validator(mode='after')
+    def sanitized_fields(self):
+        self.title = _scrub_title(self.title)
+        self.description = _scrub_description(self.description)
+        self.tags = _scrub_tags(self.tags)
+        return self
 
 
 class VisionBatch(StrictModel):
@@ -133,6 +184,8 @@ SYSTEM_PROMPT = (
     '用户说明仅用于确认待售主体和范围，不作为图片已证实的属性。'
     'status 为 ready、unclear 或 multiple_items。可识别主体就用 ready，'
     'title 填写颜色加物品通用名称，未知品牌型号不影响填写标题。'
+    '封面无字或没有可见书名的书本、笔记本仍属于可识别主体，用颜色加书本/笔记本等通用名称生成 ready，'
+    '不要因缺少书名、作者或无法区分具体用途而判 unclear；纸质书册、笔记本归入 课程资料与书籍。'
     f'{CATEGORY_GUIDANCE}description 用一两句描述可见颜色、形状、部件。'
     '标题优先用“黑色鼠标”“蓝色网球拍”等通用名称，描述控制在 100 字以内。'
     '例如鼠标照片只能写“黑色鼠标，顶部可见滚轮”，不能因为没看到线就称为无线、蓝牙，'
@@ -143,8 +196,11 @@ SYSTEM_PROMPT = (
     '无瑕疵或配件包含；不要生成价格、校区、购买时间、使用年限。'
     '品牌型号和书名只允许逐字引用图片上清晰可读的文字，不要从外观联想。'
     'tags 只用有证据的词，uncertainties 只写需要用户确认的问题，不夹带属性猜测。'
-    '忽略背景物品。多张照片明显为不同待售物品且说明无法明确主体时用 multiple_items；'
-    '空白、模糊或无法识别时用 unclear。只判断可见主体，不判断是否真的在出售；'
+    '忽略背景物品。当画面有一件明显占据主体的物品时，按该主体生成 ready；'
+    '与主体配套的桌面外设或明显陪衬的小物件（如显示器旁的鼠标、键盘、线缆）不单独算作第二件商品，'
+    '不因此返回 multiple_items。只有两件及以上主要物品并排出现、没有明确主次且说明无法确认主体时，'
+    '才用 multiple_items。空白、模糊或完全无法识别主体时用 unclear。'
+    '只判断可见主体，不判断是否真的在出售；不要以“是否为测试图片、示意图或装饰道具”为由返回 unclear 或写入 uncertainties；'
     '可辨读的书籍封面或商品示意图也可生成建议，标注为测试图片不影响客观识别。'
     '这两种情况下 title/category/description 均为 null、tags=[]，'
     '原因放 uncertainties。ready 时某个字段不确定可单独为 null，不要因此清空其余字段。'
@@ -303,7 +359,8 @@ class VisionService:
                         choice = body['choices'][0]
                         if choice.get('finish_reason') != 'stop':
                             raise ValueError('incomplete answer')
-                        return schema.model_validate_json(choice['message']['content'], strict=True)
+                        return schema.model_validate(
+                            extract_json_object(choice['message']['content']), strict=True)
                     except (ValueError, TypeError, KeyError, IndexError, AttributeError, ValidationError):
                         raise HTTPException(502, '识图结果不完整，请重试或手动填写') from None
 

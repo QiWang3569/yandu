@@ -20,7 +20,8 @@ from .text_rubric import has_item_fields
 
 def text_settings(settings, model, url, key):
     return dataclasses.replace(settings, ai_mode='remote', deepseek_model=model,
-                               deepseek_url=url, deepseek_key=key, embedding_mode='local')
+                               deepseek_url=url, deepseek_key=key, embedding_mode='local',
+                               intent_model=None, item_model=None, review_model=None, concept_model=None)
 
 
 def vision_settings(settings, model, url, key):
