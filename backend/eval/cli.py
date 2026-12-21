@@ -72,8 +72,12 @@ def selected_nodes(value):
 
 
 def cmd_freeze(args):
-    manifest = datasets.build_manifest(args.version, args.frozen_at, args.annotator)
-    datasets.MANIFEST_PATH.write_text(json.dumps(manifest, ensure_ascii=False, indent=2)+'\n', encoding='utf-8')
+    if args.version == datasets.FINAL:
+        manifest = datasets.build_version_manifest(args.version, args.frozen_at, args.annotator)
+    else:
+        manifest = datasets.build_manifest(args.version, args.frozen_at, args.annotator)
+    datasets.manifest_path(args.version).write_text(
+        json.dumps(manifest, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
     print(json.dumps(manifest, ensure_ascii=False, indent=2))
 
 
@@ -127,13 +131,13 @@ def cmd_dry_run(args):
     nodes = selected_nodes(args.node)
     counts = {}
     for node in nodes:
-        rows = datasets.load_rows(node, args.split)
+        rows = datasets.load_rows(node, args.split, args.dataset)
         problems = datasets.validate_rows(node, rows)
         if problems:
             print('\n'.join(problems), file=sys.stderr)
             return 2
         counts[node] = len(rows)
-    ok, details = datasets.verify_manifest()
+    ok, details = datasets.verify_manifest(args.dataset) if args.dataset else datasets.verify_manifest()
     tokens = args.expected_input_tokens, args.expected_output_tokens
     if (tokens[0] is None) != (tokens[1] is None):
         print('Provide both --expected-input-tokens and --expected-output-tokens.', file=sys.stderr)
@@ -160,11 +164,12 @@ def cmd_real(args):
         return 2
     config = {} if args.offline else load_models(args.config)
     thresholds = load_thresholds(args.thresholds)
-    ok, details = datasets.verify_manifest()
+    dataset_version = args.dataset
+    ok, details = datasets.verify_manifest(dataset_version) if dataset_version else datasets.verify_manifest()
     if not ok:
         print(f'refusing run: dataset manifest mismatch {details}', file=sys.stderr)
         return 2
-    manifest = load_json(datasets.MANIFEST_PATH)
+    manifest = load_json(datasets.manifest_path(dataset_version))
     previous = Path(args.out) / 'results.json'
     if previous.is_file() and load_json(previous).get('manifest', {}).get('dataset_version') != manifest['version']:
         print('refusing to overwrite a report for another dataset version, choose a new --out', file=sys.stderr)
@@ -191,7 +196,7 @@ def cmd_real(args):
             else:
                 unavailable.append(candidate['id'])
                 print(f"UNAVAILABLE {candidate['id']}: missing model or credentials", file=sys.stderr)
-    counts = {node: len(datasets.load_rows(node, args.split)) for node in nodes}
+    counts = {node: len(datasets.load_rows(node, args.split, dataset_version)) for node in nodes}
     plan = costs.request_plan(counts, ready, KIND, args.attempts, fixture=args.fixture)
     if _over_budget(args, plan):
         return 2
@@ -207,11 +212,12 @@ def cmd_real(args):
                     continue
                 print(f'running {node} on {candidate["id"]} ({candidate["model"]})', file=sys.stderr)
                 runs.append(runner.run_node(node, args.split, settings, candidate,
-                                            fixture=args.fixture, attempts=args.attempts))
+                                            fixture=args.fixture, attempts=args.attempts,
+                                            version=dataset_version))
     if '2.3' in nodes:
         print('running 2.3 (application search and buyer candidates on synthetic inventory)', file=sys.stderr)
         runs.append(runner.run_node('2.3', args.split, base, None,
-                                    fixture=args.fixture, attempts=1))
+                                    fixture=args.fixture, attempts=1, version=dataset_version))
     checks = {}
     for run in runs:
         node_checks = runner.evaluate_checks({run['node']: run['metrics']}, thresholds)
@@ -338,6 +344,7 @@ def build_parser():
     dry = sub.add_parser('dry-run')
     dry.add_argument('--node', default='all')
     dry.add_argument('--split', default='sealed_test', choices=['all', 'dev', 'sealed_test'])
+    dry.add_argument('--dataset', default=None, help='Versioned dataset to run, e.g. 2026-12-21-final-v1')
     dry.add_argument('--config', default=str(HERE / 'models.json'))
     dry.add_argument('--candidate', action='append', default=[])
     dry.add_argument('--expected-input-tokens', type=nonnegative, help='Assumed input tokens for each request.')
@@ -348,6 +355,7 @@ def build_parser():
     real = sub.add_parser('run')
     real.add_argument('--node', default='all')
     real.add_argument('--split', default='sealed_test', choices=['all', 'dev', 'sealed_test'])
+    real.add_argument('--dataset', default=None, help='Versioned dataset to run, e.g. 2026-12-21-final-v1')
     real.add_argument('--config', default=str(HERE / 'models.json'))
     real.add_argument('--thresholds', default=str(HERE / 'thresholds.json'))
     real.add_argument('--candidate', action='append', default=[])

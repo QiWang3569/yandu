@@ -101,6 +101,28 @@ def test_model_thinking_can_be_configured_without_changing_json_protocol(tmp_pat
     assert buyer_agent.chat_json('返回 JSON', '网球拍', remote_settings(tmp_path, model_thinking='disabled')) == {'item': '网球拍'}
 
 
+def test_chat_json_repairs_schema_failure_with_original_reply(tmp_path, monkeypatch):
+    from pydantic import BaseModel
+
+    class Reply(BaseModel):
+        ok: bool
+
+    calls = []
+    def handler(request):
+        messages = json.loads(request.content)['messages']
+        calls.append(messages)
+        if len(calls) == 1:
+            return json_reply({'unexpected': True})
+        return json_reply({'ok': True})
+    fake_provider(monkeypatch, handler)
+    monkeypatch.setattr(buyer_agent.time, 'sleep', lambda seconds: None)
+    assert buyer_agent.chat_json('system', {'x': 1}, remote_settings(tmp_path),
+                                 schema=Reply, attempts=2) == {'ok': True}
+    assert len(calls) == 2
+    assert calls[1][-2] == {'role': 'assistant', 'content': json.dumps({'unexpected': True})}
+    assert '修正后的完整 JSON' in calls[1][-1]['content']
+
+
 def test_notifications_are_scoped_to_owned_wish(client):
     login(client)
     mouse = intent(client).json()['intent']

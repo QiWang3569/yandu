@@ -1,0 +1,33 @@
+{"id":"p1","title":"惠普激光打印机","description":"惠普激光打印机，功能正常，附电源线","tags":["打印机","激光"],"price":320,"campus":"万柳学区","condition_grade":"9成新","category":"数码与影音"}
+{"id":"p2","title":"佳能喷墨打印机","description":"佳能喷墨打印机，支持彩色打印","tags":["打印机","喷墨"],"price":180,"campus":"万柳学区","condition_grade":"8成新","category":"数码与影音"}
+{"id":"p3","title":"爱普生打印机","description":"爱普生打印机，九成新，功能正常","tags":["打印机"],"price":260,"campus":"燕园校本部","condition_grade":"9成新","category":"数码与影音"}
+{"id":"p4","title":"便携照片打印机","description":"便携式照片打印机，全新未拆封","tags":["打印机"],"price":520,"campus":"万柳学区","condition_grade":"全新","category":"数码与影音"}
+{"id":"c1","title":"罗马仕充电宝","description":"白色充电宝，20000mAh，双口输出，功能正常","tags":["充电宝"],"price":80,"campus":"昌平新校区","condition_grade":"95新","category":"数码与影音"}
+{"id":"c2","title":"小米充电宝","description":"小米充电宝，10000mAh，附数据线","tags":["充电宝"],"price":60,"campus":"昌平新校区","condition_grade":"9成新","category":"数码与影音"}
+{"id":"c3","title":"品胜充电宝","description":"品胜充电宝，容量 10000，使用正常","tags":["充电宝"],"price":55,"campus":"燕园校本部","condition_grade":"9成新","category":"数码与影音"}
+{"id":"c4","title":"大容量充电宝","description":"充电宝 30000mAh，成色新，双口输出","tags":["充电宝"],"price":130,"campus":"昌平新校区","condition_grade":"95新","category":"数码与影音"}
+{"id":"h1","title":"松下负离子吹风机","description":"松下吹风机，非杂牌，负离子护发，功能正常","tags":["吹风机","负离子"],"price":120,"campus":"医学部","condition_grade":"9成新","category":"宿舍生活与家电"}
+{"id":"h2","title":"小米吹风机","description":"小米吹风机，非杂牌，风力正常","tags":["吹风机"],"price":99,"campus":"万柳学区","condition_grade":"95新","category":"宿舍生活与家电"}
+{"id":"h3","title":"杂牌吹风机","description":"杂牌吹风机，功能正常，风力两档","tags":["吹风机","杂牌"],"price":50,"campus":"燕园校本部","condition_grade":"8成新","category":"宿舍生活与家电"}
+{"id":"h4","title":"高速吹风机","description":"高速吹风机，多档调节，成色新","tags":["吹风机"],"price":200,"campus":"昌平新校区","condition_grade":"95新","category":"宿舍生活与家电"}
+{"id":"y1","title":"加厚防滑瑜伽垫","description":"加厚瑜伽垫，防滑设计，附收纳带","tags":["瑜伽垫"],"price":30,"campus":"燕园校本部","condition_grade":"9成新","category":"校园出行与运动"}
+{"id":"y2","title":"瑜伽垫","description":"瑜伽垫，轻微使用痕迹，附收纳带","tags":["瑜伽垫"],"price":50,"campus":"燕园校本部","condition_grade":"95新","category":"校园出行与运动"}
+{"id":"y3","title":"瑜伽垫","description":"瑜伽垫，六毫米加厚，附收纳带","tags":["瑜伽垫"],"price":40,"campus":"万柳学区","condition_grade":"9成新","category":"校园出行与运动"}
+{"id":"y4","title":"加厚瑜伽垫","description":"加厚瑜伽垫，防滑，九成新","tags":["瑜伽垫"],"price":90,"campus":"燕园校本部","condition_grade":"9成新","category":"校园出行与运动"}
+{"id":"m1","title":"小型加湿器","description":"小型加湿器，静音，容量 2L","tags":["加湿器"],"price":45,"campus":"医学部","condition_grade":"9成新","category":"宿舍生活与家电"}
+{"id":"m2","title":"桌面加湿器","description":"桌面加湿器，附供电线，容量 1L","tags":["加湿器"],"price":55,"campus":"医学部","condition_grade":"95新","category":"宿舍生活与家电"}
+{"id":"m3","title":"加湿器","description":"加湿器，大容量 4L，使用正常","tags":["加湿器"],"price":70,"campus":"医学部","condition_grade":"9成新","category":"宿舍生活与家电"}
+{"id":"m4","title":"加湿器","description":"加湿器，带夜灯，容量 2L","tags":["加湿器"],"price":50,"campus":"昌平新校区","condition_grade":"9成新","category":"宿舍生活与家电"}
+{"id":"k1","title":"静音机械键盘","description":"静音机械键盘，非青轴，功能正常","tags":["机械键盘","静音"],"price":199,"campus":"万柳学区","condition_grade":"9成新","category":"数码与影音"}
+{"id":"k2","title":"机械键盘","description":"机械键盘，白色，按键正常","tags":["机械键盘"],"price":150,"campus":"燕园校本部","condition_grade":"95新","category":"数码与影音"}
+{"id":"k3","title":"薄膜键盘","description":"薄膜键盘，轻薄便携，功能正常","tags":["键盘"],"price":60,"campus":"燕园校本部","condition_grade":"9成新","category":"数码与影音"}
+{"id":"r1","title":"小型电饭煲","description":"小型电饭煲，1.5L，功能正常","tags":["电饭煲"],"price":85,"campus":"昌平新校区","condition_grade":"8成新","category":"宿舍生活与家电"}
+{"id":"r2","title":"智能电饭煲","description":"智能电饭煲，3L，附电源线","tags":["电饭煲"],"price":70,"campus":"医学部","condition_grade":"95新","category":"宿舍生活与家电"}
+{"id":"r3","title":"电饭煲","description":"电饭煲，内胆有划痕，功能正常","tags":["电饭煲"],"price":95,"campus":"燕园校本部","condition_grade":"基本可用","category":"宿舍生活与家电"}
+{"id":"r4","title":"大容量电饭煲","description":"大容量电饭煲，5L，使用正常","tags":["电饭煲"],"price":120,"campus":"万柳学区","condition_grade":"9成新","category":"宿舍生活与家电"}
+{"id":"s1","title":"黑色跑步鞋","description":"黑色跑步鞋，非白色，轻便透气，42 码","tags":["跑步鞋"],"price":150,"campus":"万柳学区","condition_grade":"9成新","category":"美妆服饰与周边"}
+{"id":"s2","title":"白色跑步鞋","description":"白色跑步鞋，仅试穿，40 码","tags":["跑步鞋","白色"],"price":120,"campus":"燕园校本部","condition_grade":"95新","category":"美妆服饰与周边"}
+{"id":"s3","title":"跑步鞋","description":"跑步鞋，40 码，鞋底完好，透气网面","tags":["跑步鞋"],"price":200,"campus":"燕园校本部","condition_grade":"95新","category":"美妆服饰与周边"}
+{"id":"s4","title":"白色运动鞋","description":"白色运动鞋，41 码，九成新","tags":["运动鞋"],"price":100,"campus":"万柳学区","condition_grade":"9成新","category":"美妆服饰与周边"}
+{"id":"d1","title":"宿舍台灯","description":"宿舍台灯，亮度可调，九成新","tags":["台灯"],"price":65,"campus":"燕园校本部","condition_grade":"95新","category":"宿舍生活与家电"}
+{"id":"d2","title":"羽毛球拍","description":"羽毛球拍，含拍套，九成新","tags":["羽毛球拍"],"price":80,"campus":"燕园校本部","condition_grade":"9成新","category":"校园出行与运动"}

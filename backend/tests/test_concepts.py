@@ -163,6 +163,26 @@ def test_alias_outside_item_text_is_rejected(client, app):
         assert db.scalar(select(ConceptProposal)).reason == 'ungrounded_alias'
 
 
+def test_existing_same_family_alias_is_not_rejected_for_missing_from_item_text(client, app):
+    with app.state.session_factory() as db:
+        db.add(Concept(id='c-reader', name='电子书阅读器', definition='墨水屏读书设备',
+                       category=DIGITAL, source='model'))
+        db.add(ConceptAlias(alias='电纸书', concept_id='c-reader', source='model'))
+        db.commit()
+    login(client, 'seller')
+    item = publish(client, title='Kindle Paperwhite 电子书阅读器', description='6.8 英寸墨水屏',
+                   category=DIGITAL, price=500, tags=['阅读器']).json()
+    plan = learn(app, item['id'], [{'concept_id': 'c-reader', 'aliases': ['电纸书'],
+                                    'specific_terms': ['Kindle Paperwhite'],
+                                    'evidence': 'Kindle Paperwhite 电子书阅读器'}])
+    assert plan.links == ['c-reader']
+    assert plan.aliases == {}
+    assert plan.specific_terms == {'c-reader': ['Kindle Paperwhite']}
+    with app.state.session_factory() as db:
+        assert db.get(ItemConcept, (item['id'], 'c-reader')) is not None
+        assert db.get(ConceptAlias, '电纸书').concept_id == 'c-reader'
+
+
 def test_learned_accessory_does_not_join_product_family(client, app):
     login(client, 'seller')
     mouse = publish(client, title='静音无线鼠标', description='无线鼠标，附接收器',

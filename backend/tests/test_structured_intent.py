@@ -50,6 +50,24 @@ def test_non_verbatim_quotes_are_dropped(monkeypatch):
     assert quotes == ['万柳', '无线鼠标']
 
 
+def test_verbatim_quote_recovers_spacing_and_punctuation_but_not_rewrites():
+    assert services.verbatim_quote('300元以内', '预算 300 元以内') == '300 元以内'
+    assert services.verbatim_quote('“静音”', '要静音无线鼠标') == '静音'
+    assert services.verbatim_quote('静音，无线', '要静音、无线鼠标') == '静音、无线'
+    assert services.verbatim_quote('三百元', '预算 300 元以内') == ''
+    assert services.verbatim_quote('“”', '预算 300 元以内') == ''
+
+
+def test_condition_term_recovers_missing_quote(monkeypatch):
+    use_reply(monkeypatch, structured(
+        conditions=[{'role': 'required', 'term': '鼠标', 'quote': '鼠标的'}],
+        clarification=None))
+    parsed, quotes = services.parse_intent_with_quotes(
+        '蹲一个万柳附近 300 元以内的静音无线鼠标', remote_settings())
+    assert parsed.keywords == ['鼠标']
+    assert quotes == ['300', '万柳', '鼠标']
+
+
 def test_condition_phrases_are_normalized(monkeypatch):
     use_reply(monkeypatch, structured(condition_grade='九成新以上', condition_quote='九成新',
                                       conditions=[]))

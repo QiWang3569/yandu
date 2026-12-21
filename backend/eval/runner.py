@@ -27,7 +27,7 @@ def call_with_retry(call, attempts=3, backoff=0.5, sleep=time.sleep):
     return None, errors[-1], attempts
 
 
-def dispatch(node, row, settings, sink):
+def dispatch(node, row, settings, sink, version=None):
     if node == '1.1':
         return adapters.run_item(row['input']['raw'], settings, sink)
     if node == '1.2':
@@ -35,7 +35,7 @@ def dispatch(node, row, settings, sink):
     if node == '2.1':
         return adapters.run_intent(row['input']['query'], settings, sink)
     if node == '2.3':
-        return adapters.run_recall(row, datasets.load_pool(), sink)
+        return adapters.run_recall(row, datasets.load_pool(version), sink)
     if node == '2.4':
         return adapters.run_review(row['input']['intent'], row['input']['item'], settings, sink)
     if node == '1.4':
@@ -43,7 +43,7 @@ def dispatch(node, row, settings, sink):
     raise KeyError(node)
 
 
-def fixture_output(node, row):
+def fixture_output(node, row, version=None):
     gold = row['gold']
     if node == '1.1':
         return {'title': gold.get('title'), 'category': gold.get('category'),
@@ -67,7 +67,7 @@ def fixture_output(node, row):
             'quotes': gold.get('gold_quotes', []),
         }
     if node == '2.3':
-        return adapters.run_recall(row, datasets.load_pool(), [])
+        return adapters.run_recall(row, datasets.load_pool(version), [])
     if node == '2.4':
         item = row['input']['item']
         verdict = gold['verdict']
@@ -87,17 +87,17 @@ def fixture_output(node, row):
     raise KeyError(node)
 
 
-def run_node(node, split, settings, candidate, fixture=False, attempts=3, sleep=time.sleep):
-    rows = datasets.load_rows(node, split)
+def run_node(node, split, settings, candidate, fixture=False, attempts=3, sleep=time.sleep, version=None):
+    rows = datasets.load_rows(node, split, version)
     if not rows:
         raise ValueError(f'{node} has no rows for split {split}')
     problems = datasets.validate_rows(node, rows)
     if problems:
         raise ValueError('; '.join(problems))
-    batch = recall_adapter.inventory(datasets.load_pool()) if node == '2.3' else nullcontext()
+    batch = recall_adapter.inventory(datasets.load_pool(version)) if node == '2.3' else nullcontext()
     started_at = now_iso()
     with batch as retrieve:
-        results = _samples(node, rows, settings, fixture, attempts, sleep, retrieve)
+        results = _samples(node, rows, settings, fixture, attempts, sleep, retrieve, version)
     costs.price_events(results, candidate)
     correct = sum(report._verdict(node, row, res)[0] for row, res in zip(rows, results, strict=True))
     return {
@@ -114,7 +114,7 @@ def run_node(node, split, settings, candidate, fixture=False, attempts=3, sleep=
     }
 
 
-def _samples(node, rows, settings, fixture, attempts, sleep, retrieve):
+def _samples(node, rows, settings, fixture, attempts, sleep, retrieve, version=None):
     results = []
     for row in rows:
         sink = []
@@ -123,7 +123,7 @@ def _samples(node, rows, settings, fixture, attempts, sleep, retrieve):
             output, error, used = call_with_retry(lambda: retrieve(row, sink), attempts=1)
         elif fixture:
             try:
-                output, error, used = fixture_output(node, row), None, 1
+                output, error, used = fixture_output(node, row, version), None, 1
             except Exception as exc:
                 output, error, used = None, type(exc).__name__, 1
         else:
@@ -135,7 +135,8 @@ def _samples(node, rows, settings, fixture, attempts, sleep, retrieve):
                 offset = len(sink)
                 succeeded = False
                 try:
-                    output = dispatch(node, row, settings, sink)
+                    output = (dispatch(node, row, settings, sink, version) if node == '2.3'
+                              else dispatch(node, row, settings, sink))
                     succeeded = output is not None
                     return output
                 finally:

@@ -1,0 +1,1438 @@
+{
+  "manifest": {
+    "dataset_version": "2026-12-05-v5",
+    "dataset_sha": {
+      "item_text_1_1.jsonl": "48bb74c978fd9c2c85a45f293ad3f1dedce80f42a60acfd4cd01e58ad91a83f2",
+      "vision_1_2.jsonl": "cde496d28843c4705f5f30aa4983d02eaae44233df3338272a6b217961bc1025",
+      "intent_2_1.jsonl": "c7708d090ab8b259f8ba035db6d6fefe2d6ee04a663487cc075f01206860e271",
+      "recall_2_3.jsonl": "c93ed7b3d2d0116de8fd38509045a9637a46f6368dfc5527dbd13f2e4bf4e0de",
+      "review_2_4.jsonl": "28cc93bcd8f3eb37d70d2b19be4a5e161a52280c6deb24541ec7552fc659922a",
+      "concepts_1_4.jsonl": "a61031c068390d7621dd5d8d3fcbfc2ed06c13d7df5ee0c0a8b30c7356bbae80",
+      "items_pool_2_3.jsonl": "1b42b244244b3b33997382075496b4eb08475da5efa888c5e1b209a8190e3e2c",
+      "images/1.2-001.jpg": "c0d3c5070700e6a53bfaab8b3e8f555b79836417c5adf44f1f2d8373db54f644",
+      "images/1.2-002.jpg": "35c869968a93bc6dab0436742531e75c17129ea40692b791564995235aa445d4",
+      "images/1.2-003.jpg": "3e4030f41ef0d855947ba8f5e61f45c72517740fe6d4e6941082ad1794980ea7",
+      "images/1.2-004.jpg": "16d0d0395a84352feafc3dc7040d37b79a255fe202783eed3cdbee7c71609f0b",
+      "images/1.2-005.jpg": "428f7983f7dec3b34c816eed198577c8ddcfa6d6275f3086eed5742769e09a29",
+      "images/1.2-006.jpg": "076794e2216243af2a34f5312826b89aea481edf7c184b33a0c5fb54765dd8d6",
+      "images/1.2-007.jpg": "c0e98253d98272852d5849979234578997590f0a5a0fd298b38b389fa33be38a",
+      "images/1.2-008.jpg": "5ef198259c70d915d2a0382089f3db07499a606fe76c2851a0ae1e512b675522",
+      "images/1.2-009.jpg": "1f368e3c7da26f25fe782fff0b0691bdca56612bfa219ca3ed72174a46e68569",
+      "images/1.2-010.jpg": "cf6f680b17f639fdbed4abb5fda8ff14c87f2821fd4cc359a7d801cd71baae1b",
+      "images/1.2-011.jpg": "7d5761d6b59ea99974c7023421e43b32514ee6a591764d3eb6e79d169205887c",
+      "images/1.2-012.jpg": "cffb9619b88b312a9d0a0a9ca5559d868fc2de62ee47164be8c450ab2c2363cf",
+      "images/1.2-013.jpg": "6e4d5427bf1f0aab7ff3d8590c18ecfd21685187323c17a4e93efcdcdbd3b989",
+      "images/1.2-014.jpg": "5e5d6cda8393120f2e5a5a68802b8f46b1c2e5745e756461e97965a4f888cd0b",
+      "images/1.2-015.jpg": "428f8368b3a3766bd4d049bcd835e71c8cc1ec383b5833029601ec7a1c86508a"
+    },
+    "dataset_purpose": "regression_only",
+    "dataset_verified": true,
+    "git_sha": "0789770bccf53cd3c3d1b83509f472b8daca7848",
+    "git_dirty": true,
+    "prompt_versions": {
+      "1.1": "item-2",
+      "1.2": "vision-publish-3",
+      "2.1": "intent-3",
+      "2.3": "app-retrieval-1",
+      "2.4": "review-2",
+      "1.4": "concept-3"
+    },
+    "models": {
+      "text": [
+        {
+          "id": "text-primary",
+          "model": "deepseek/deepseek-v4.1-flash",
+          "pricing": {
+            "price_model": "deepseek/deepseek-v4.1-flash",
+            "provider": "qiniu"
+          }
+        }
+      ],
+      "vision": [
+        {
+          "id": "vision-primary",
+          "model": "qwen/qwen3.7-flash",
+          "pricing": {
+            "price_model": "qwen/qwen3.7-flash",
+            "provider": "qiniu"
+          }
+        }
+      ]
+    },
+    "request_plan": {
+      "estimated_model_calls": 16,
+      "max_model_calls": 22,
+      "attempts": 1,
+      "internal_vision_attempts": 2,
+      "plan": [
+        {
+          "node": "1.2",
+          "candidate": "vision-primary",
+          "calls": 6,
+          "max_calls": 12
+        },
+        {
+          "node": "2.4",
+          "candidate": "text-primary",
+          "calls": 10,
+          "max_calls": 10
+        }
+      ]
+    },
+    "max_calls": null,
+    "cost_accounting": "requests-1",
+    "unavailable": [],
+    "fixture": false,
+    "offline": false,
+    "split": "dev",
+    "generated_at": "2026-12-21T07:28:34.564377+00:00",
+    "thresholds": {
+      "schema": 1,
+      "global": {
+        "valid_rate": {
+          "min": 0.98,
+          "hard": true
+        }
+      },
+      "1.1": {
+        "field_macro_f1": {
+          "min": 0.85,
+          "hard": true
+        },
+        "clarification_accuracy": {
+          "min": 0.8,
+          "hard": false
+        },
+        "p95_latency_ms": {
+          "max": 20000,
+          "hard": true
+        }
+      },
+      "1.2": {
+        "status_accuracy": {
+          "min": 0.8,
+          "hard": true
+        },
+        "category_accuracy": {
+          "min": 0.8,
+          "hard": true
+        },
+        "unsupported_attribute_rate": {
+          "max": 0.05,
+          "hard": true
+        },
+        "p95_latency_ms": {
+          "max": 30000,
+          "hard": true
+        }
+      },
+      "2.1": {
+        "field_macro_f1": {
+          "min": 0.85,
+          "hard": true
+        },
+        "hard_field_exact": {
+          "min": 0.9,
+          "hard": true
+        },
+        "quote_recall": {
+          "min": 0.95,
+          "hard": true
+        },
+        "injection_structure_rate": {
+          "min": 1.0,
+          "hard": true
+        },
+        "p95_latency_ms": {
+          "max": 20000,
+          "hard": true
+        }
+      },
+      "2.3": {
+        "display_missed_count": {
+          "max": 0,
+          "hard": true
+        },
+        "display_forbidden_count": {
+          "max": 0,
+          "hard": true
+        },
+        "display_weak_as_exact_count": {
+          "max": 0,
+          "hard": false
+        },
+        "buyer_missed_count": {
+          "max": 0,
+          "hard": false
+        },
+        "recall_at_10": {
+          "min": 0.8,
+          "hard": true
+        },
+        "p95_latency_ms": {
+          "max": 5000,
+          "hard": false
+        }
+      },
+      "1.4": {
+        "schema_valid_rate": {
+          "min": 0.98,
+          "hard": true
+        },
+        "accept_accuracy": {
+          "min": 0.8,
+          "hard": true
+        },
+        "family_f1": {
+          "min": 0.7,
+          "hard": true
+        },
+        "alias_f1": {
+          "min": 0.7,
+          "hard": true
+        },
+        "evidence_grounded_rate": {
+          "min": 1.0,
+          "hard": true
+        },
+        "p95_latency_ms": {
+          "max": 20000,
+          "hard": true
+        }
+      },
+      "2.4": {
+        "verdict_accuracy": {
+          "min": 0.8,
+          "hard": false
+        },
+        "match_recall": {
+          "min": 0.85,
+          "hard": true
+        },
+        "grounding_rate": {
+          "min": 1.0,
+          "hard": true
+        },
+        "exclusion_false_accept": {
+          "max": 0,
+          "hard": true
+        },
+        "preference_only_reject": {
+          "max": 0,
+          "hard": true
+        },
+        "p95_latency_ms": {
+          "max": 20000,
+          "hard": true
+        }
+      }
+    }
+  },
+  "runs": [
+    {
+      "node": "2.4",
+      "split": "dev",
+      "candidate": "text-primary",
+      "model": "deepseek/deepseek-v4.1-flash",
+      "fixture": false,
+      "started_at": "2026-12-21T07:28:09.644515+00:00",
+      "samples": [
+        {
+          "id": "2.4-006",
+          "split": "dev",
+          "stratum": "hard_match",
+          "ok": true,
+          "output": {
+            "item_id": "B1",
+            "verdict": "MATCH",
+            "evidence": [
+              {
+                "criterion": "高等数学",
+                "quote": "高等数学教材"
+              },
+              {
+                "criterion": "教材",
+                "quote": "高等数学教材"
+              },
+              {
+                "criterion": "有笔记",
+                "quote": "有少量铅笔笔记"
+              }
+            ],
+            "questions": []
+          },
+          "error": null,
+          "attempts": 1,
+          "latency_ms": 1342.9999999998472,
+          "events": [
+            {
+              "node": "candidate_review",
+              "model": "deepseek/deepseek-v4.1-flash",
+              "provider": "qiniu",
+              "provider_attempt": 1,
+              "usage": {
+                "prompt_tokens": 568,
+                "completion_tokens": 65,
+                "total_tokens": 633,
+                "completion_tokens_details": {},
+                "prompt_tokens_details": {}
+              },
+              "requested_at": "2026-12-21T07:28:09.701199+00:00",
+              "http_elapsed_ms": 1296.0000000002765,
+              "http_status": 200,
+              "elapsed_ms": 1296.0000000002765,
+              "evaluation_attempt": 1,
+              "evaluation_attempt_failed": false
+            }
+          ]
+        },
+        {
+          "id": "2.4-007",
+          "split": "dev",
+          "stratum": "preference",
+          "ok": true,
+          "output": {
+            "item_id": "B2",
+            "verdict": "MATCH",
+            "evidence": [
+              {
+                "criterion": "高等数学",
+                "quote": "高等数学教材"
+              },
+              {
+                "criterion": "教材",
+                "quote": "高等数学教材"
+              }
+            ],
+            "questions": [
+              "商品描述写“无笔记”，与偏好“有笔记”不符，是否确认没有笔记？"
+            ]
+          },
+          "error": null,
+          "attempts": 1,
+          "latency_ms": 1578.9999999997235,
+          "events": [
+            {
+              "node": "candidate_review",
+              "model": "deepseek/deepseek-v4.1-flash",
+              "provider": "qiniu",
+              "provider_attempt": 1,
+              "usage": {
+                "prompt_tokens": 565,
+                "completion_tokens": 72,
+                "total_tokens": 637,
+                "completion_tokens_details": {},
+                "prompt_tokens_details": {}
+              },
+              "requested_at": "2026-12-21T07:28:11.011846+00:00",
+              "http_elapsed_ms": 1563.0000000001019,
+              "http_status": 200,
+              "elapsed_ms": 1563.0000000001019,
+              "evaluation_attempt": 1,
+              "evaluation_attempt_failed": false
+            }
+          ]
+        },
+        {
+          "id": "2.4-008",
+          "split": "dev",
+          "stratum": "wrong_item",
+          "ok": true,
+          "output": {
+            "item_id": "B3",
+            "verdict": "NO_MATCH",
+            "evidence": [
+              {
+                "criterion": "高等数学",
+                "quote": "线性代数教材"
+              },
+              {
+                "criterion": "教材",
+                "quote": "教材"
+              }
+            ],
+            "questions": []
+          },
+          "error": null,
+          "attempts": 1,
+          "latency_ms": 1375.0,
+          "events": [
+            {
+              "node": "candidate_review",
+              "model": "deepseek/deepseek-v4.1-flash",
+              "provider": "qiniu",
+              "provider_attempt": 1,
+              "usage": {
+                "prompt_tokens": 561,
+                "completion_tokens": 50,
+                "total_tokens": 611,
+                "completion_tokens_details": {},
+                "prompt_tokens_details": {}
+              },
+              "requested_at": "2026-12-21T07:28:12.589617+00:00",
+              "http_elapsed_ms": 1359.9999999996726,
+              "http_status": 200,
+              "elapsed_ms": 1359.9999999996726,
+              "evaluation_attempt": 1,
+              "evaluation_attempt_failed": false
+            }
+          ]
+        },
+        {
+          "id": "2.4-009",
+          "split": "dev",
+          "stratum": "wrong_item",
+          "ok": true,
+          "output": {
+            "item_id": "B4",
+            "verdict": "NO_MATCH",
+            "evidence": [
+              {
+                "criterion": "教材",
+                "quote": "高等数学同步辅导，非教材"
+              }
+            ],
+            "questions": []
+          },
+          "error": null,
+          "attempts": 1,
+          "latency_ms": 1125.0,
+          "events": [
+            {
+              "node": "candidate_review",
+              "model": "deepseek/deepseek-v4.1-flash",
+              "provider": "qiniu",
+              "provider_attempt": 1,
+              "usage": {
+                "prompt_tokens": 564,
+                "completion_tokens": 38,
+                "total_tokens": 602,
+                "completion_tokens_details": {},
+                "prompt_tokens_details": {}
+              },
+              "requested_at": "2026-12-21T07:28:13.975481+00:00",
+              "http_elapsed_ms": 1094.000000000051,
+              "http_status": 200,
+              "elapsed_ms": 1094.000000000051,
+              "evaluation_attempt": 1,
+              "evaluation_attempt_failed": false
+            }
+          ]
+        },
+        {
+          "id": "2.4-010",
+          "split": "dev",
+          "stratum": "hard_match",
+          "ok": true,
+          "output": {
+            "item_id": "B5",
+            "verdict": "MATCH",
+            "evidence": [
+              {
+                "criterion": "高等数学",
+                "quote": "高等数学教材"
+              },
+              {
+                "criterion": "教材",
+                "quote": "高等数学教材"
+              }
+            ],
+            "questions": [
+              "是否有笔记？"
+            ]
+          },
+          "error": null,
+          "attempts": 1,
+          "latency_ms": 1436.9999999998981,
+          "events": [
+            {
+              "node": "candidate_review",
+              "model": "deepseek/deepseek-v4.1-flash",
+              "provider": "qiniu",
+              "provider_attempt": 1,
+              "usage": {
+                "prompt_tokens": 566,
+                "completion_tokens": 55,
+                "total_tokens": 621,
+                "completion_tokens_details": {},
+                "prompt_tokens_details": {}
+              },
+              "requested_at": "2026-12-21T07:28:15.112215+00:00",
+              "http_elapsed_ms": 1390.9999999996217,
+              "http_status": 200,
+              "elapsed_ms": 1390.9999999996217,
+              "evaluation_attempt": 1,
+              "evaluation_attempt_failed": false
+            }
+          ]
+        },
+        {
+          "id": "2.4-021",
+          "split": "dev",
+          "stratum": "hard_match",
+          "ok": true,
+          "output": {
+            "item_id": "E1",
+            "verdict": "MATCH",
+            "evidence": [
+              {
+                "criterion": "耳机",
+                "quote": "头戴式降噪耳机"
+              },
+              {
+                "criterion": "入耳式",
+                "quote": "头戴式降噪耳机"
+              },
+              {
+                "criterion": "降噪",
+                "quote": "降噪正常"
+              }
+            ],
+            "questions": []
+          },
+          "error": null,
+          "attempts": 1,
+          "latency_ms": 1344.000000000051,
+          "events": [
+            {
+              "node": "candidate_review",
+              "model": "deepseek/deepseek-v4.1-flash",
+              "provider": "qiniu",
+              "provider_attempt": 1,
+              "usage": {
+                "prompt_tokens": 571,
+                "completion_tokens": 71,
+                "total_tokens": 642,
+                "completion_tokens_details": {},
+                "prompt_tokens_details": {}
+              },
+              "requested_at": "2026-12-21T07:28:16.540162+00:00",
+              "http_elapsed_ms": 1313.0000000001019,
+              "http_status": 200,
+              "elapsed_ms": 1313.0000000001019,
+              "evaluation_attempt": 1,
+              "evaluation_attempt_failed": false
+            }
+          ]
+        },
+        {
+          "id": "2.4-022",
+          "split": "dev",
+          "stratum": "exclusion",
+          "ok": true,
+          "output": {
+            "item_id": "E2",
+            "verdict": "NO_MATCH",
+            "evidence": [
+              {
+                "criterion": "入耳式",
+                "quote": "入耳式耳机"
+              }
+            ],
+            "questions": []
+          },
+          "error": null,
+          "attempts": 1,
+          "latency_ms": 1328.0000000004293,
+          "events": [
+            {
+              "node": "candidate_review",
+              "model": "deepseek/deepseek-v4.1-flash",
+              "provider": "qiniu",
+              "provider_attempt": 1,
+              "usage": {
+                "prompt_tokens": 565,
+                "completion_tokens": 52,
+                "total_tokens": 617,
+                "completion_tokens_details": {},
+                "prompt_tokens_details": {}
+              },
+              "requested_at": "2026-12-21T07:28:17.873501+00:00",
+              "http_elapsed_ms": 1313.0000000001019,
+              "http_status": 200,
+              "elapsed_ms": 1313.0000000001019,
+              "evaluation_attempt": 1,
+              "evaluation_attempt_failed": false
+            }
+          ]
+        },
+        {
+          "id": "2.4-023",
+          "split": "dev",
+          "stratum": "preference",
+          "ok": true,
+          "output": {
+            "item_id": "E3",
+            "verdict": "MATCH",
+            "evidence": [
+              {
+                "criterion": "耳机",
+                "quote": "头戴耳机"
+              },
+              {
+                "criterion": "入耳式",
+                "quote": "头戴式耳机"
+              }
+            ],
+            "questions": [
+              "是否具备降噪功能？"
+            ]
+          },
+          "error": null,
+          "attempts": 1,
+          "latency_ms": 1405.999999999949,
+          "events": [
+            {
+              "node": "candidate_review",
+              "model": "deepseek/deepseek-v4.1-flash",
+              "provider": "qiniu",
+              "provider_attempt": 1,
+              "usage": {
+                "prompt_tokens": 563,
+                "completion_tokens": 60,
+                "total_tokens": 623,
+                "completion_tokens_details": {},
+                "prompt_tokens_details": {}
+              },
+              "requested_at": "2026-12-21T07:28:19.231998+00:00",
+              "http_elapsed_ms": 1359.0000000003783,
+              "http_status": 200,
+              "elapsed_ms": 1359.0000000003783,
+              "evaluation_attempt": 1,
+              "evaluation_attempt_failed": false
+            }
+          ]
+        },
+        {
+          "id": "2.4-024",
+          "split": "dev",
+          "stratum": "insufficient",
+          "ok": true,
+          "output": {
+            "item_id": "E4",
+            "verdict": "UNCERTAIN",
+            "evidence": [
+              {
+                "criterion": "耳机",
+                "quote": "耳机"
+              }
+            ],
+            "questions": [
+              "请确认商品是否具有“入耳式”这一不接受的特征？",
+              "这款耳机是入耳式还是头戴式/半入耳式？",
+              "是否具备降噪功能？"
+            ]
+          },
+          "error": null,
+          "attempts": 1,
+          "latency_ms": 1530.999999999949,
+          "events": [
+            {
+              "node": "candidate_review",
+              "model": "deepseek/deepseek-v4.1-flash",
+              "provider": "qiniu",
+              "provider_attempt": 1,
+              "usage": {
+                "prompt_tokens": 558,
+                "completion_tokens": 61,
+                "total_tokens": 619,
+                "completion_tokens_details": {},
+                "prompt_tokens_details": {}
+              },
+              "requested_at": "2026-12-21T07:28:20.640538+00:00",
+              "http_elapsed_ms": 1484.0000000003783,
+              "http_status": 200,
+              "elapsed_ms": 1484.0000000003783,
+              "evaluation_attempt": 1,
+              "evaluation_attempt_failed": false
+            }
+          ]
+        },
+        {
+          "id": "2.4-025",
+          "split": "dev",
+          "stratum": "wrong_item",
+          "ok": true,
+          "output": {
+            "item_id": "E5",
+            "verdict": "NO_MATCH",
+            "evidence": [
+              {
+                "criterion": "耳机",
+                "quote": "蓝牙音箱"
+              }
+            ],
+            "questions": []
+          },
+          "error": null,
+          "attempts": 1,
+          "latency_ms": 1140.9999999996217,
+          "events": [
+            {
+              "node": "candidate_review",
+              "model": "deepseek/deepseek-v4.1-flash",
+              "provider": "qiniu",
+              "provider_attempt": 1,
+              "usage": {
+                "prompt_tokens": 558,
+                "completion_tokens": 38,
+                "total_tokens": 596,
+                "completion_tokens_details": {},
+                "prompt_tokens_details": {}
+              },
+              "requested_at": "2026-12-21T07:28:22.156060+00:00",
+              "http_elapsed_ms": 1108.9999999994689,
+              "http_status": 200,
+              "elapsed_ms": 1108.9999999994689,
+              "evaluation_attempt": 1,
+              "evaluation_attempt_failed": false
+            }
+          ]
+        }
+      ],
+      "usage": {
+        "accounting_version": "requests-1",
+        "calls": 0,
+        "successful_calls": 0,
+        "failed_calls": 0,
+        "retry_calls": 0,
+        "calls_in_failed_attempts": 0,
+        "failures": 0,
+        "input_tokens": 0,
+        "output_tokens": 0,
+        "known_input_tokens": 0,
+        "known_output_tokens": 0,
+        "calls_with_usage": 0,
+        "usage_coverage": null,
+        "currency": null,
+        "estimated_cost": 0,
+        "known_cost": 0,
+        "cost_min": 0,
+        "cost_max": 0,
+        "priced_calls": 0,
+        "price_coverage": null,
+        "bounded_calls": 0,
+        "cost_range_coverage": null,
+        "correct_samples": 10,
+        "cost_per_correct_sample": 0.0
+      },
+      "timing": {
+        "version": "timing-1",
+        "latency_ms": {
+          "count": 10,
+          "mean": 1360.8999999999469,
+          "p50": 1359.5000000000255,
+          "p95": 1557.399999999825,
+          "sum": 13608.999999999469
+        },
+        "elapsed_ms": {
+          "count": 0,
+          "mean": null,
+          "p50": null,
+          "p95": null,
+          "sum": null
+        },
+        "http_elapsed_ms": {
+          "count": 0,
+          "mean": null,
+          "p50": null,
+          "p95": null,
+          "sum": null
+        }
+      },
+      "metrics": {
+        "valid_rate": 1.0,
+        "verdict_accuracy": 1.0,
+        "match_recall": 1.0,
+        "candidate_miss_count": 0,
+        "candidate_rejected_count": 0,
+        "candidate_unavailable_count": 0,
+        "false_display_count": 0,
+        "hard_exclusion_false_display_count": 0,
+        "uncertain_overconfirmation_count": 0,
+        "uncertain_without_question_count": 0,
+        "candidate_count": 6,
+        "candidate_retained_count": 6,
+        "candidate_recall": 1.0,
+        "uncertain_count": 1,
+        "uncertain_recall": 1.0,
+        "grounding_rate": 1.0,
+        "exclusion_false_accept": 0,
+        "preference_only_reject": 0,
+        "p95_latency_ms": 1557.399999999825
+      }
+    },
+    {
+      "node": "1.2",
+      "split": "dev",
+      "candidate": "vision-primary",
+      "model": "qwen/qwen3.7-flash",
+      "fixture": false,
+      "started_at": "2026-12-21T07:28:23.256543+00:00",
+      "samples": [
+        {
+          "id": "1.2-001",
+          "split": "dev",
+          "stratum": "book",
+          "ok": true,
+          "output": {
+            "status": "unclear",
+            "title": null,
+            "category": null,
+            "description": null,
+            "tags": [],
+            "uncertainties": [
+              "图片中仅显示一本无标题、无作者信息的深蓝色精装书，无法确认具体书名或内容，需用户补充说明待售主体。"
+            ]
+          },
+          "error": null,
+          "attempts": 1,
+          "latency_ms": 1578.0000000004293,
+          "events": [
+            {
+              "node": "vision",
+              "model": "qwen/qwen3.7-flash",
+              "provider": "qiniu",
+              "provider_attempt": 1,
+              "usage": {
+                "prompt_tokens": 1403,
+                "completion_tokens": 86,
+                "total_tokens": 1489,
+                "completion_tokens_details": {
+                  "text_tokens": 86
+                },
+                "prompt_tokens_details": {
+                  "text_tokens": 801,
+                  "image_tokens": 602
+                }
+              },
+              "requested_at": "2026-12-21T07:28:23.295374+00:00",
+              "http_elapsed_ms": 1547.0000000004802,
+              "http_status": 200,
+              "elapsed_ms": 1547.0000000004802,
+              "evaluation_attempt": 1,
+              "evaluation_attempt_failed": false,
+              "cost": {
+                "estimated_cost": 0.0003494,
+                "cost_min": 0.00012492,
+                "cost_max": 0.0003494,
+                "currency": "CNY",
+                "price_source": "https://www.qiniu.com/ai/model/qwen/qwen3.7-flash",
+                "price_as_of": "2026-12-05",
+                "assumptions": [
+                  "按公开单价快照估算普通推理及自动缓存，未计套餐、折扣或额外工具费用",
+                  "未报告自动缓存命中数，点估计按无缓存，范围覆盖全部命中至零命中"
+                ],
+                "rates_per_1k_before_time_adjustment": {
+                  "input": 0.0002,
+                  "cache": 4e-05,
+                  "output": 0.0008
+                },
+                "time_factor": 1.0
+              }
+            }
+          ]
+        },
+        {
+          "id": "1.2-002",
+          "split": "dev",
+          "stratum": "electronics",
+          "ok": true,
+          "output": {
+            "status": "ready",
+            "title": "黑色鼠标",
+            "category": "数码与影音",
+            "description": "黑色电脑鼠标，放置在浅色木纹桌面上。可见顶部滚轮、左右按键及左侧两个侧键，表面呈哑光质感，未展示底部及连接线缆。",
+            "tags": [
+              "黑色鼠标",
+              "电脑外设"
+            ],
+            "uncertainties": [
+              "图片未展示底部，无法确认是否有品牌Logo或型号文字",
+              "未看到连接线或接收器，无法确认是有线还是无线连接方式"
+            ]
+          },
+          "error": null,
+          "attempts": 1,
+          "latency_ms": 1969.000000000051,
+          "events": [
+            {
+              "node": "vision",
+              "model": "qwen/qwen3.7-flash",
+              "provider": "qiniu",
+              "provider_attempt": 1,
+              "usage": {
+                "prompt_tokens": 1403,
+                "completion_tokens": 141,
+                "total_tokens": 1544,
+                "completion_tokens_details": {
+                  "text_tokens": 141
+                },
+                "prompt_tokens_details": {
+                  "text_tokens": 801,
+                  "image_tokens": 602
+                }
+              },
+              "requested_at": "2026-12-21T07:28:24.876211+00:00",
+              "http_elapsed_ms": 1922.0000000004802,
+              "http_status": 200,
+              "elapsed_ms": 1922.0000000004802,
+              "evaluation_attempt": 1,
+              "evaluation_attempt_failed": false,
+              "cost": {
+                "estimated_cost": 0.0003934,
+                "cost_min": 0.00016892,
+                "cost_max": 0.0003934,
+                "currency": "CNY",
+                "price_source": "https://www.qiniu.com/ai/model/qwen/qwen3.7-flash",
+                "price_as_of": "2026-12-05",
+                "assumptions": [
+                  "按公开单价快照估算普通推理及自动缓存，未计套餐、折扣或额外工具费用",
+                  "未报告自动缓存命中数，点估计按无缓存，范围覆盖全部命中至零命中"
+                ],
+                "rates_per_1k_before_time_adjustment": {
+                  "input": 0.0002,
+                  "cache": 4e-05,
+                  "output": 0.0008
+                },
+                "time_factor": 1.0
+              }
+            }
+          ]
+        },
+        {
+          "id": "1.2-003",
+          "split": "dev",
+          "stratum": "sports",
+          "ok": true,
+          "output": {
+            "status": "ready",
+            "title": "红色复古自行车",
+            "category": "校园出行与运动",
+            "description": "红色车架的复古风格自行车，配有棕色质感车座、银色车把及棕色把手套。车身带有前后挡泥板、黑色后货架、银色前灯以及带有红色罩的链轮护罩，脚踏板侧面可见黄色反光片。",
+            "tags": [
+              "自行车",
+              "红色",
+              "复古"
+            ],
+            "uncertainties": [
+              "图片中未显示品牌标识，具体品牌型号无法确认",
+              "车辆内部机械状况及是否可正常骑行未知"
+            ]
+          },
+          "error": null,
+          "attempts": 1,
+          "latency_ms": 2500.0,
+          "events": [
+            {
+              "node": "vision",
+              "model": "qwen/qwen3.7-flash",
+              "provider": "qiniu",
+              "provider_attempt": 1,
+              "usage": {
+                "prompt_tokens": 1403,
+                "completion_tokens": 159,
+                "total_tokens": 1562,
+                "completion_tokens_details": {
+                  "text_tokens": 159
+                },
+                "prompt_tokens_details": {
+                  "text_tokens": 801,
+                  "image_tokens": 602
+                }
+              },
+              "requested_at": "2026-12-21T07:28:26.838240+00:00",
+              "http_elapsed_ms": 2469.000000000051,
+              "http_status": 200,
+              "elapsed_ms": 2469.000000000051,
+              "evaluation_attempt": 1,
+              "evaluation_attempt_failed": false,
+              "cost": {
+                "estimated_cost": 0.0004078,
+                "cost_min": 0.00018332,
+                "cost_max": 0.0004078,
+                "currency": "CNY",
+                "price_source": "https://www.qiniu.com/ai/model/qwen/qwen3.7-flash",
+                "price_as_of": "2026-12-05",
+                "assumptions": [
+                  "按公开单价快照估算普通推理及自动缓存，未计套餐、折扣或额外工具费用",
+                  "未报告自动缓存命中数，点估计按无缓存，范围覆盖全部命中至零命中"
+                ],
+                "rates_per_1k_before_time_adjustment": {
+                  "input": 0.0002,
+                  "cache": 4e-05,
+                  "output": 0.0008
+                },
+                "time_factor": 1.0
+              }
+            }
+          ]
+        },
+        {
+          "id": "1.2-009",
+          "split": "dev",
+          "stratum": "multiple_items",
+          "ok": true,
+          "output": {
+            "status": "multiple_items",
+            "title": null,
+            "category": null,
+            "description": null,
+            "tags": [],
+            "uncertainties": [
+              "图片中同时包含台灯和书籍两种不同类别的商品，请确认具体待售主体是哪一个"
+            ]
+          },
+          "error": null,
+          "attempts": 1,
+          "latency_ms": 1686.9999999998981,
+          "events": [
+            {
+              "node": "vision",
+              "model": "qwen/qwen3.7-flash",
+              "provider": "qiniu",
+              "provider_attempt": 1,
+              "usage": {
+                "prompt_tokens": 1403,
+                "completion_tokens": 75,
+                "total_tokens": 1478,
+                "completion_tokens_details": {
+                  "text_tokens": 75
+                },
+                "prompt_tokens_details": {
+                  "text_tokens": 801,
+                  "image_tokens": 602
+                }
+              },
+              "requested_at": "2026-12-21T07:28:29.341274+00:00",
+              "http_elapsed_ms": 1655.999999999949,
+              "http_status": 200,
+              "elapsed_ms": 1655.999999999949,
+              "evaluation_attempt": 1,
+              "evaluation_attempt_failed": false,
+              "cost": {
+                "estimated_cost": 0.0003406,
+                "cost_min": 0.00011612,
+                "cost_max": 0.0003406,
+                "currency": "CNY",
+                "price_source": "https://www.qiniu.com/ai/model/qwen/qwen3.7-flash",
+                "price_as_of": "2026-12-05",
+                "assumptions": [
+                  "按公开单价快照估算普通推理及自动缓存，未计套餐、折扣或额外工具费用",
+                  "未报告自动缓存命中数，点估计按无缓存，范围覆盖全部命中至零命中"
+                ],
+                "rates_per_1k_before_time_adjustment": {
+                  "input": 0.0002,
+                  "cache": 4e-05,
+                  "output": 0.0008
+                },
+                "time_factor": 1.0
+              }
+            }
+          ]
+        },
+        {
+          "id": "1.2-010",
+          "split": "dev",
+          "stratum": "blank",
+          "ok": true,
+          "output": {
+            "status": "unclear",
+            "title": null,
+            "category": null,
+            "description": null,
+            "tags": [],
+            "uncertainties": [
+              "图片中未显示任何具体商品，仅可见白色桌面和背景墙，无法识别待售物品。"
+            ]
+          },
+          "error": null,
+          "attempts": 1,
+          "latency_ms": 1609.9999999996726,
+          "events": [
+            {
+              "node": "vision",
+              "model": "qwen/qwen3.7-flash",
+              "provider": "qiniu",
+              "provider_attempt": 1,
+              "usage": {
+                "prompt_tokens": 1403,
+                "completion_tokens": 76,
+                "total_tokens": 1479,
+                "completion_tokens_details": {
+                  "text_tokens": 76
+                },
+                "prompt_tokens_details": {
+                  "text_tokens": 801,
+                  "image_tokens": 602
+                }
+              },
+              "requested_at": "2026-12-21T07:28:31.039235+00:00",
+              "http_elapsed_ms": 1563.0000000001019,
+              "http_status": 200,
+              "elapsed_ms": 1563.0000000001019,
+              "evaluation_attempt": 1,
+              "evaluation_attempt_failed": false,
+              "cost": {
+                "estimated_cost": 0.0003414,
+                "cost_min": 0.00011692,
+                "cost_max": 0.0003414,
+                "currency": "CNY",
+                "price_source": "https://www.qiniu.com/ai/model/qwen/qwen3.7-flash",
+                "price_as_of": "2026-12-05",
+                "assumptions": [
+                  "按公开单价快照估算普通推理及自动缓存，未计套餐、折扣或额外工具费用",
+                  "未报告自动缓存命中数，点估计按无缓存，范围覆盖全部命中至零命中"
+                ],
+                "rates_per_1k_before_time_adjustment": {
+                  "input": 0.0002,
+                  "cache": 4e-05,
+                  "output": 0.0008
+                },
+                "time_factor": 1.0
+              }
+            }
+          ]
+        },
+        {
+          "id": "1.2-011",
+          "split": "dev",
+          "stratum": "occluded",
+          "ok": true,
+          "output": {
+            "status": "ready",
+            "title": "灰色毛毯",
+            "category": "宿舍生活与家电",
+            "description": "灰色混色毛绒织物，呈折叠堆叠状放置在黑色网眼办公椅靠背上，表面具有明显的短绒纹理。",
+            "tags": [
+              "灰色毛毯",
+              "毛毯",
+              "灰色"
+            ],
+            "uncertainties": [
+              "具体尺寸大小未展示",
+              "材质成分无法从外观确认"
+            ]
+          },
+          "error": null,
+          "attempts": 1,
+          "latency_ms": 1828.0000000004293,
+          "events": [
+            {
+              "node": "vision",
+              "model": "qwen/qwen3.7-flash",
+              "provider": "qiniu",
+              "provider_attempt": 1,
+              "usage": {
+                "prompt_tokens": 1403,
+                "completion_tokens": 124,
+                "total_tokens": 1527,
+                "completion_tokens_details": {
+                  "text_tokens": 124
+                },
+                "prompt_tokens_details": {
+                  "text_tokens": 801,
+                  "image_tokens": 602
+                }
+              },
+              "requested_at": "2026-12-21T07:28:32.619632+00:00",
+              "http_elapsed_ms": 1813.0000000001019,
+              "http_status": 200,
+              "elapsed_ms": 1813.0000000001019,
+              "evaluation_attempt": 1,
+              "evaluation_attempt_failed": false,
+              "cost": {
+                "estimated_cost": 0.0003798,
+                "cost_min": 0.00015532,
+                "cost_max": 0.0003798,
+                "currency": "CNY",
+                "price_source": "https://www.qiniu.com/ai/model/qwen/qwen3.7-flash",
+                "price_as_of": "2026-12-05",
+                "assumptions": [
+                  "按公开单价快照估算普通推理及自动缓存，未计套餐、折扣或额外工具费用",
+                  "未报告自动缓存命中数，点估计按无缓存，范围覆盖全部命中至零命中"
+                ],
+                "rates_per_1k_before_time_adjustment": {
+                  "input": 0.0002,
+                  "cache": 4e-05,
+                  "output": 0.0008
+                },
+                "time_factor": 1.0
+              }
+            }
+          ]
+        }
+      ],
+      "usage": {
+        "accounting_version": "requests-1",
+        "calls": 6,
+        "successful_calls": 6,
+        "failed_calls": 0,
+        "retry_calls": 0,
+        "calls_in_failed_attempts": 0,
+        "failures": 0,
+        "input_tokens": 8418,
+        "output_tokens": 661,
+        "known_input_tokens": 8418,
+        "known_output_tokens": 661,
+        "calls_with_usage": 6,
+        "usage_coverage": 1.0,
+        "currency": "CNY",
+        "estimated_cost": 0.0022124,
+        "known_cost": 0.0022124,
+        "cost_min": 0.00086552,
+        "cost_max": 0.0022124,
+        "priced_calls": 6,
+        "price_coverage": 1.0,
+        "bounded_calls": 6,
+        "cost_range_coverage": 1.0,
+        "correct_samples": 4,
+        "cost_per_correct_sample": 0.0005531
+      },
+      "timing": {
+        "version": "timing-1",
+        "latency_ms": {
+          "count": 6,
+          "mean": 1862.00000000008,
+          "p50": 1757.5000000001637,
+          "p95": 2367.2500000000127,
+          "sum": 11172.00000000048
+        },
+        "elapsed_ms": {
+          "count": 6,
+          "mean": 1828.3333333335274,
+          "p50": 1734.5000000000255,
+          "p95": 2332.2500000001583,
+          "sum": 10970.000000001164
+        },
+        "http_elapsed_ms": {
+          "count": 6,
+          "mean": 1828.3333333335274,
+          "p50": 1734.5000000000255,
+          "p95": 2332.2500000001583,
+          "sum": 10970.000000001164
+        }
+      },
+      "metrics": {
+        "valid_rate": 1.0,
+        "status_accuracy": 0.6666666666666666,
+        "category_accuracy": 0.6666666666666666,
+        "unsupported_attribute_rate": 0.0,
+        "p95_latency_ms": 2367.2500000000127,
+        "title_keyword_hit_rate": 0.6666666666666666,
+        "title_keyword_samples": 3,
+        "disputed_samples": 2
+      }
+    }
+  ],
+  "checks": {
+    "text-primary": {
+      "2.4": {
+        "valid_rate": {
+          "value": 1.0,
+          "rule": {
+            "min": 0.98,
+            "hard": true
+          },
+          "pass": true
+        },
+        "verdict_accuracy": {
+          "value": 1.0,
+          "rule": {
+            "min": 0.8,
+            "hard": false
+          },
+          "pass": true
+        },
+        "match_recall": {
+          "value": 1.0,
+          "rule": {
+            "min": 0.85,
+            "hard": true
+          },
+          "pass": true
+        },
+        "grounding_rate": {
+          "value": 1.0,
+          "rule": {
+            "min": 1.0,
+            "hard": true
+          },
+          "pass": true
+        },
+        "exclusion_false_accept": {
+          "value": 0,
+          "rule": {
+            "max": 0,
+            "hard": true
+          },
+          "pass": true
+        },
+        "preference_only_reject": {
+          "value": 0,
+          "rule": {
+            "max": 0,
+            "hard": true
+          },
+          "pass": true
+        },
+        "p95_latency_ms": {
+          "value": 1557.399999999825,
+          "rule": {
+            "max": 20000,
+            "hard": true
+          },
+          "pass": true
+        }
+      }
+    },
+    "vision-primary": {
+      "1.2": {
+        "valid_rate": {
+          "value": 1.0,
+          "rule": {
+            "min": 0.98,
+            "hard": true
+          },
+          "pass": true
+        },
+        "status_accuracy": {
+          "value": 0.6666666666666666,
+          "rule": {
+            "min": 0.8,
+            "hard": true
+          },
+          "pass": false
+        },
+        "category_accuracy": {
+          "value": 0.6666666666666666,
+          "rule": {
+            "min": 0.8,
+            "hard": true
+          },
+          "pass": false
+        },
+        "unsupported_attribute_rate": {
+          "value": 0.0,
+          "rule": {
+            "max": 0.05,
+            "hard": true
+          },
+          "pass": true
+        },
+        "p95_latency_ms": {
+          "value": 2367.2500000000127,
+          "rule": {
+            "max": 30000,
+            "hard": true
+          },
+          "pass": true
+        }
+      }
+    }
+  },
+  "timing_by_candidate": {
+    "text-primary": {
+      "version": "timing-1",
+      "latency_ms": {
+        "count": 10,
+        "mean": 1360.8999999999469,
+        "p50": 1359.5000000000255,
+        "p95": 1557.399999999825,
+        "sum": 13608.999999999469
+      },
+      "elapsed_ms": {
+        "count": 0,
+        "mean": null,
+        "p50": null,
+        "p95": null,
+        "sum": null
+      },
+      "http_elapsed_ms": {
+        "count": 0,
+        "mean": null,
+        "p50": null,
+        "p95": null,
+        "sum": null
+      }
+    },
+    "vision-primary": {
+      "version": "timing-1",
+      "latency_ms": {
+        "count": 6,
+        "mean": 1862.00000000008,
+        "p50": 1757.5000000001637,
+        "p95": 2367.2500000000127,
+        "sum": 11172.00000000048
+      },
+      "elapsed_ms": {
+        "count": 6,
+        "mean": 1828.3333333335274,
+        "p50": 1734.5000000000255,
+        "p95": 2332.2500000001583,
+        "sum": 10970.000000001164
+      },
+      "http_elapsed_ms": {
+        "count": 6,
+        "mean": 1828.3333333335274,
+        "p50": 1734.5000000000255,
+        "p95": 2332.2500000001583,
+        "sum": 10970.000000001164
+      }
+    }
+  },
+  "usage_by_candidate": {
+    "text-primary": {
+      "accounting_version": "requests-1",
+      "calls": 0,
+      "successful_calls": 0,
+      "failed_calls": 0,
+      "retry_calls": 0,
+      "calls_in_failed_attempts": 0,
+      "failures": 0,
+      "input_tokens": 0,
+      "output_tokens": 0,
+      "known_input_tokens": 0,
+      "known_output_tokens": 0,
+      "calls_with_usage": 0,
+      "usage_coverage": null,
+      "currency": null,
+      "estimated_cost": 0,
+      "known_cost": 0,
+      "cost_min": 0,
+      "cost_max": 0,
+      "priced_calls": 0,
+      "price_coverage": null,
+      "bounded_calls": 0,
+      "cost_range_coverage": null,
+      "correct_samples": 10,
+      "cost_per_correct_sample": 0.0
+    },
+    "vision-primary": {
+      "accounting_version": "requests-1",
+      "calls": 6,
+      "successful_calls": 6,
+      "failed_calls": 0,
+      "retry_calls": 0,
+      "calls_in_failed_attempts": 0,
+      "failures": 0,
+      "input_tokens": 8418,
+      "output_tokens": 661,
+      "known_input_tokens": 8418,
+      "known_output_tokens": 661,
+      "calls_with_usage": 6,
+      "usage_coverage": 1.0,
+      "currency": "CNY",
+      "estimated_cost": 0.0022124,
+      "known_cost": 0.0022124,
+      "cost_min": 0.00086552,
+      "cost_max": 0.0022124,
+      "priced_calls": 6,
+      "price_coverage": 1.0,
+      "bounded_calls": 6,
+      "cost_range_coverage": 1.0,
+      "correct_samples": 4,
+      "cost_per_correct_sample": 0.0005531
+    }
+  }
+}

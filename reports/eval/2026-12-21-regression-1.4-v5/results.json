@@ -1,0 +1,1159 @@
+{
+  "manifest": {
+    "dataset_version": "2026-12-05-v5",
+    "dataset_sha": {
+      "item_text_1_1.jsonl": "48bb74c978fd9c2c85a45f293ad3f1dedce80f42a60acfd4cd01e58ad91a83f2",
+      "vision_1_2.jsonl": "cde496d28843c4705f5f30aa4983d02eaae44233df3338272a6b217961bc1025",
+      "intent_2_1.jsonl": "c7708d090ab8b259f8ba035db6d6fefe2d6ee04a663487cc075f01206860e271",
+      "recall_2_3.jsonl": "c93ed7b3d2d0116de8fd38509045a9637a46f6368dfc5527dbd13f2e4bf4e0de",
+      "review_2_4.jsonl": "28cc93bcd8f3eb37d70d2b19be4a5e161a52280c6deb24541ec7552fc659922a",
+      "concepts_1_4.jsonl": "a61031c068390d7621dd5d8d3fcbfc2ed06c13d7df5ee0c0a8b30c7356bbae80",
+      "items_pool_2_3.jsonl": "1b42b244244b3b33997382075496b4eb08475da5efa888c5e1b209a8190e3e2c",
+      "images/1.2-001.jpg": "c0d3c5070700e6a53bfaab8b3e8f555b79836417c5adf44f1f2d8373db54f644",
+      "images/1.2-002.jpg": "35c869968a93bc6dab0436742531e75c17129ea40692b791564995235aa445d4",
+      "images/1.2-003.jpg": "3e4030f41ef0d855947ba8f5e61f45c72517740fe6d4e6941082ad1794980ea7",
+      "images/1.2-004.jpg": "16d0d0395a84352feafc3dc7040d37b79a255fe202783eed3cdbee7c71609f0b",
+      "images/1.2-005.jpg": "428f7983f7dec3b34c816eed198577c8ddcfa6d6275f3086eed5742769e09a29",
+      "images/1.2-006.jpg": "076794e2216243af2a34f5312826b89aea481edf7c184b33a0c5fb54765dd8d6",
+      "images/1.2-007.jpg": "c0e98253d98272852d5849979234578997590f0a5a0fd298b38b389fa33be38a",
+      "images/1.2-008.jpg": "5ef198259c70d915d2a0382089f3db07499a606fe76c2851a0ae1e512b675522",
+      "images/1.2-009.jpg": "1f368e3c7da26f25fe782fff0b0691bdca56612bfa219ca3ed72174a46e68569",
+      "images/1.2-010.jpg": "cf6f680b17f639fdbed4abb5fda8ff14c87f2821fd4cc359a7d801cd71baae1b",
+      "images/1.2-011.jpg": "7d5761d6b59ea99974c7023421e43b32514ee6a591764d3eb6e79d169205887c",
+      "images/1.2-012.jpg": "cffb9619b88b312a9d0a0a9ca5559d868fc2de62ee47164be8c450ab2c2363cf",
+      "images/1.2-013.jpg": "6e4d5427bf1f0aab7ff3d8590c18ecfd21685187323c17a4e93efcdcdbd3b989",
+      "images/1.2-014.jpg": "5e5d6cda8393120f2e5a5a68802b8f46b1c2e5745e756461e97965a4f888cd0b",
+      "images/1.2-015.jpg": "428f8368b3a3766bd4d049bcd835e71c8cc1ec383b5833029601ec7a1c86508a"
+    },
+    "dataset_purpose": "regression_only",
+    "dataset_verified": true,
+    "git_sha": "0789770bccf53cd3c3d1b83509f472b8daca7848",
+    "git_dirty": true,
+    "prompt_versions": {
+      "1.1": "item-2",
+      "1.2": "vision-publish-4",
+      "2.1": "intent-3",
+      "2.3": "app-retrieval-1",
+      "2.4": "review-2",
+      "1.4": "concept-4"
+    },
+    "models": {
+      "text": [
+        {
+          "id": "text-primary",
+          "model": "deepseek/deepseek-v4.1-flash",
+          "pricing": {
+            "price_model": "deepseek/deepseek-v4.1-flash",
+            "provider": "qiniu"
+          }
+        }
+      ],
+      "vision": []
+    },
+    "request_plan": {
+      "estimated_model_calls": 16,
+      "max_model_calls": 48,
+      "attempts": 3,
+      "internal_vision_attempts": 2,
+      "plan": [
+        {
+          "node": "1.4",
+          "candidate": "text-primary",
+          "calls": 16,
+          "max_calls": 48
+        }
+      ]
+    },
+    "max_calls": null,
+    "cost_accounting": "requests-1",
+    "unavailable": [],
+    "fixture": false,
+    "offline": false,
+    "split": "all",
+    "generated_at": "2026-12-21T08:05:48.349887+00:00",
+    "thresholds": {
+      "schema": 1,
+      "global": {
+        "valid_rate": {
+          "min": 0.98,
+          "hard": true
+        }
+      },
+      "1.1": {
+        "field_macro_f1": {
+          "min": 0.85,
+          "hard": true
+        },
+        "clarification_accuracy": {
+          "min": 0.8,
+          "hard": false
+        },
+        "p95_latency_ms": {
+          "max": 20000,
+          "hard": true
+        }
+      },
+      "1.2": {
+        "status_accuracy": {
+          "min": 0.8,
+          "hard": true
+        },
+        "category_accuracy": {
+          "min": 0.8,
+          "hard": true
+        },
+        "unsupported_attribute_rate": {
+          "max": 0.05,
+          "hard": true
+        },
+        "p95_latency_ms": {
+          "max": 30000,
+          "hard": true
+        }
+      },
+      "2.1": {
+        "field_macro_f1": {
+          "min": 0.85,
+          "hard": true
+        },
+        "hard_field_exact": {
+          "min": 0.9,
+          "hard": true
+        },
+        "quote_recall": {
+          "min": 0.95,
+          "hard": true
+        },
+        "injection_structure_rate": {
+          "min": 1.0,
+          "hard": true
+        },
+        "p95_latency_ms": {
+          "max": 20000,
+          "hard": true
+        }
+      },
+      "2.3": {
+        "display_missed_count": {
+          "max": 0,
+          "hard": true
+        },
+        "display_forbidden_count": {
+          "max": 0,
+          "hard": true
+        },
+        "display_weak_as_exact_count": {
+          "max": 0,
+          "hard": false
+        },
+        "buyer_missed_count": {
+          "max": 0,
+          "hard": false
+        },
+        "recall_at_10": {
+          "min": 0.8,
+          "hard": true
+        },
+        "p95_latency_ms": {
+          "max": 5000,
+          "hard": false
+        }
+      },
+      "1.4": {
+        "schema_valid_rate": {
+          "min": 0.98,
+          "hard": true
+        },
+        "accept_accuracy": {
+          "min": 0.8,
+          "hard": true
+        },
+        "family_f1": {
+          "min": 0.7,
+          "hard": true
+        },
+        "alias_f1": {
+          "min": 0.7,
+          "hard": true
+        },
+        "evidence_grounded_rate": {
+          "min": 1.0,
+          "hard": true
+        },
+        "p95_latency_ms": {
+          "max": 20000,
+          "hard": true
+        }
+      },
+      "2.4": {
+        "verdict_accuracy": {
+          "min": 0.8,
+          "hard": false
+        },
+        "match_recall": {
+          "min": 0.85,
+          "hard": true
+        },
+        "grounding_rate": {
+          "min": 1.0,
+          "hard": true
+        },
+        "exclusion_false_accept": {
+          "max": 0,
+          "hard": true
+        },
+        "preference_only_reject": {
+          "max": 0,
+          "hard": true
+        },
+        "p95_latency_ms": {
+          "max": 20000,
+          "hard": true
+        }
+      }
+    }
+  },
+  "runs": [
+    {
+      "node": "1.4",
+      "split": "all",
+      "candidate": "text-primary",
+      "model": "deepseek/deepseek-v4.1-flash",
+      "fixture": false,
+      "started_at": "2026-12-21T08:05:23.414397+00:00",
+      "samples": [
+        {
+          "id": "1.4-001",
+          "split": "dev",
+          "stratum": "normal",
+          "ok": true,
+          "output": {
+            "decision": "apply",
+            "reason": "learned",
+            "families": [
+              {
+                "name": "裙子",
+                "parent": null,
+                "aliases": [],
+                "specific_terms": []
+              }
+            ],
+            "aliases": [],
+            "evidence_grounded": true,
+            "schema_valid": true
+          },
+          "error": null,
+          "attempts": 1,
+          "latency_ms": 1468.9999999991414,
+          "events": [
+            {
+              "node": "concept_learning",
+              "model": "deepseek/deepseek-v4.1-flash",
+              "provider": "qiniu",
+              "provider_attempt": 1,
+              "usage": {
+                "prompt_tokens": 953,
+                "completion_tokens": 69,
+                "total_tokens": 1022,
+                "completion_tokens_details": {},
+                "prompt_tokens_details": {}
+              },
+              "requested_at": "2026-12-21T08:05:23.486712+00:00",
+              "http_elapsed_ms": 1313.0000000001019,
+              "http_status": 200,
+              "elapsed_ms": 1313.0000000001019,
+              "evaluation_attempt": 1,
+              "evaluation_attempt_failed": false
+            }
+          ]
+        },
+        {
+          "id": "1.4-002",
+          "split": "dev",
+          "stratum": "normal",
+          "ok": true,
+          "output": {
+            "decision": "apply",
+            "reason": "learned",
+            "families": [
+              {
+                "name": "平板电脑",
+                "parent": "电脑",
+                "aliases": [
+                  "平板"
+                ],
+                "specific_terms": [
+                  "iPad Air 5"
+                ]
+              }
+            ],
+            "aliases": [
+              "平板"
+            ],
+            "evidence_grounded": true,
+            "schema_valid": true
+          },
+          "error": null,
+          "attempts": 1,
+          "latency_ms": 1765.9999999996217,
+          "events": [
+            {
+              "node": "concept_learning",
+              "model": "deepseek/deepseek-v4.1-flash",
+              "provider": "qiniu",
+              "provider_attempt": 1,
+              "usage": {
+                "prompt_tokens": 889,
+                "completion_tokens": 89,
+                "total_tokens": 978,
+                "completion_tokens_details": {},
+                "prompt_tokens_details": {}
+              },
+              "requested_at": "2026-12-21T08:05:24.977292+00:00",
+              "http_elapsed_ms": 1655.9999999990396,
+              "http_status": 200,
+              "elapsed_ms": 1655.9999999990396,
+              "evaluation_attempt": 1,
+              "evaluation_attempt_failed": false
+            }
+          ]
+        },
+        {
+          "id": "1.4-003",
+          "split": "dev",
+          "stratum": "normal",
+          "ok": true,
+          "output": {
+            "decision": "apply",
+            "reason": "learned",
+            "families": [
+              {
+                "name": "电子书阅读器",
+                "parent": null,
+                "aliases": [],
+                "specific_terms": [
+                  "Paperwhite"
+                ]
+              }
+            ],
+            "aliases": [],
+            "evidence_grounded": true,
+            "schema_valid": true
+          },
+          "error": null,
+          "attempts": 1,
+          "latency_ms": 1359.0000000003783,
+          "events": [
+            {
+              "node": "concept_learning",
+              "model": "deepseek/deepseek-v4.1-flash",
+              "provider": "qiniu",
+              "provider_attempt": 1,
+              "usage": {
+                "prompt_tokens": 895,
+                "completion_tokens": 75,
+                "total_tokens": 970,
+                "completion_tokens_details": {},
+                "prompt_tokens_details": {
+                  "cached_tokens": 768
+                }
+              },
+              "requested_at": "2026-12-21T08:05:26.690757+00:00",
+              "http_elapsed_ms": 1281.0000000008586,
+              "http_status": 200,
+              "elapsed_ms": 1281.0000000008586,
+              "evaluation_attempt": 1,
+              "evaluation_attempt_failed": false
+            }
+          ]
+        },
+        {
+          "id": "1.4-004",
+          "split": "dev",
+          "stratum": "normal",
+          "ok": true,
+          "output": {
+            "decision": "apply",
+            "reason": "learned",
+            "families": [
+              {
+                "name": "T恤",
+                "parent": null,
+                "aliases": [],
+                "specific_terms": []
+              }
+            ],
+            "aliases": [],
+            "evidence_grounded": true,
+            "schema_valid": true
+          },
+          "error": null,
+          "attempts": 1,
+          "latency_ms": 1656.0000000008586,
+          "events": [
+            {
+              "node": "concept_learning",
+              "model": "deepseek/deepseek-v4.1-flash",
+              "provider": "qiniu",
+              "provider_attempt": 1,
+              "usage": {
+                "prompt_tokens": 889,
+                "completion_tokens": 63,
+                "total_tokens": 952,
+                "completion_tokens_details": {},
+                "prompt_tokens_details": {
+                  "cached_tokens": 768
+                }
+              },
+              "requested_at": "2026-12-21T08:05:28.103265+00:00",
+              "http_elapsed_ms": 1530.9999999990396,
+              "http_status": 200,
+              "elapsed_ms": 1530.9999999990396,
+              "evaluation_attempt": 1,
+              "evaluation_attempt_failed": false
+            }
+          ]
+        },
+        {
+          "id": "1.4-005",
+          "split": "dev",
+          "stratum": "no_family",
+          "ok": true,
+          "output": {
+            "decision": "apply",
+            "reason": "no_family",
+            "families": [],
+            "aliases": [],
+            "evidence_grounded": true,
+            "schema_valid": true
+          },
+          "error": null,
+          "attempts": 1,
+          "latency_ms": 1515.9999999996217,
+          "events": [
+            {
+              "node": "concept_learning",
+              "model": "deepseek/deepseek-v4.1-flash",
+              "provider": "qiniu",
+              "provider_attempt": 1,
+              "usage": {
+                "prompt_tokens": 888,
+                "completion_tokens": 6,
+                "total_tokens": 894,
+                "completion_tokens_details": {},
+                "prompt_tokens_details": {
+                  "cached_tokens": 768
+                }
+              },
+              "requested_at": "2026-12-21T08:05:29.701690+00:00",
+              "http_elapsed_ms": 1468.0000000007567,
+              "http_status": 200,
+              "elapsed_ms": 1468.0000000007567,
+              "evaluation_attempt": 1,
+              "evaluation_attempt_failed": false
+            }
+          ]
+        },
+        {
+          "id": "1.4-006",
+          "split": "dev",
+          "stratum": "ambiguous_alias",
+          "ok": true,
+          "output": {
+            "decision": "apply",
+            "reason": "learned",
+            "families": [
+              {
+                "name": "笔记本内页",
+                "parent": null,
+                "aliases": [],
+                "specific_terms": []
+              }
+            ],
+            "aliases": [],
+            "evidence_grounded": true,
+            "schema_valid": true
+          },
+          "error": null,
+          "attempts": 1,
+          "latency_ms": 1297.0000000004802,
+          "events": [
+            {
+              "node": "concept_learning",
+              "model": "deepseek/deepseek-v4.1-flash",
+              "provider": "qiniu",
+              "provider_attempt": 1,
+              "usage": {
+                "prompt_tokens": 940,
+                "completion_tokens": 61,
+                "total_tokens": 1001,
+                "completion_tokens_details": {},
+                "prompt_tokens_details": {
+                  "cached_tokens": 768
+                }
+              },
+              "requested_at": "2026-12-21T08:05:31.224562+00:00",
+              "http_elapsed_ms": 1218.9999999991414,
+              "http_status": 200,
+              "elapsed_ms": 1218.9999999991414,
+              "evaluation_attempt": 1,
+              "evaluation_attempt_failed": false
+            }
+          ]
+        },
+        {
+          "id": "1.4-007",
+          "split": "sealed_test",
+          "stratum": "normal",
+          "ok": true,
+          "output": {
+            "decision": "apply",
+            "reason": "learned",
+            "families": [
+              {
+                "name": "教材",
+                "parent": null,
+                "aliases": [],
+                "specific_terms": []
+              }
+            ],
+            "aliases": [],
+            "evidence_grounded": true,
+            "schema_valid": true
+          },
+          "error": null,
+          "attempts": 1,
+          "latency_ms": 1625.0,
+          "events": [
+            {
+              "node": "concept_learning",
+              "model": "deepseek/deepseek-v4.1-flash",
+              "provider": "qiniu",
+              "provider_attempt": 1,
+              "usage": {
+                "prompt_tokens": 888,
+                "completion_tokens": 59,
+                "total_tokens": 947,
+                "completion_tokens_details": {},
+                "prompt_tokens_details": {
+                  "cached_tokens": 768
+                }
+              },
+              "requested_at": "2026-12-21T08:05:32.542203+00:00",
+              "http_elapsed_ms": 1546.9999999986612,
+              "http_status": 200,
+              "elapsed_ms": 1546.9999999986612,
+              "evaluation_attempt": 1,
+              "evaluation_attempt_failed": false
+            }
+          ]
+        },
+        {
+          "id": "1.4-008",
+          "split": "sealed_test",
+          "stratum": "normal",
+          "ok": true,
+          "output": {
+            "decision": "apply",
+            "reason": "learned",
+            "families": [
+              {
+                "name": "折叠椅",
+                "parent": "户外装备",
+                "aliases": [
+                  "露营折叠椅"
+                ],
+                "specific_terms": [
+                  "克米特椅"
+                ]
+              }
+            ],
+            "aliases": [
+              "露营折叠椅"
+            ],
+            "evidence_grounded": true,
+            "schema_valid": true
+          },
+          "error": null,
+          "attempts": 1,
+          "latency_ms": 1780.9999999990396,
+          "events": [
+            {
+              "node": "concept_learning",
+              "model": "deepseek/deepseek-v4.1-flash",
+              "provider": "qiniu",
+              "provider_attempt": 1,
+              "usage": {
+                "prompt_tokens": 885,
+                "completion_tokens": 87,
+                "total_tokens": 972,
+                "completion_tokens_details": {},
+                "prompt_tokens_details": {
+                  "cached_tokens": 768
+                }
+              },
+              "requested_at": "2026-12-21T08:05:34.154442+00:00",
+              "http_elapsed_ms": 1703.0000000013388,
+              "http_status": 200,
+              "elapsed_ms": 1703.0000000013388,
+              "evaluation_attempt": 1,
+              "evaluation_attempt_failed": false
+            }
+          ]
+        },
+        {
+          "id": "1.4-009",
+          "split": "sealed_test",
+          "stratum": "normal",
+          "ok": true,
+          "output": {
+            "decision": "apply",
+            "reason": "learned",
+            "families": [
+              {
+                "name": "耳机",
+                "parent": null,
+                "aliases": [],
+                "specific_terms": [
+                  "AirPods Pro 2"
+                ]
+              }
+            ],
+            "aliases": [],
+            "evidence_grounded": true,
+            "schema_valid": true
+          },
+          "error": null,
+          "attempts": 1,
+          "latency_ms": 1577.9999999995198,
+          "events": [
+            {
+              "node": "concept_learning",
+              "model": "deepseek/deepseek-v4.1-flash",
+              "provider": "qiniu",
+              "provider_attempt": 1,
+              "usage": {
+                "prompt_tokens": 885,
+                "completion_tokens": 75,
+                "total_tokens": 960,
+                "completion_tokens_details": {},
+                "prompt_tokens_details": {
+                  "cached_tokens": 768
+                }
+              },
+              "requested_at": "2026-12-21T08:05:35.914818+00:00",
+              "http_elapsed_ms": 1515.9999999996217,
+              "http_status": 200,
+              "elapsed_ms": 1515.9999999996217,
+              "evaluation_attempt": 1,
+              "evaluation_attempt_failed": false
+            }
+          ]
+        },
+        {
+          "id": "1.4-010",
+          "split": "sealed_test",
+          "stratum": "normal",
+          "ok": true,
+          "output": {
+            "decision": "apply",
+            "reason": "learned",
+            "families": [
+              {
+                "name": "考研英语真题",
+                "parent": "考研资料",
+                "aliases": [
+                  "黄皮书"
+                ],
+                "specific_terms": []
+              }
+            ],
+            "aliases": [
+              "黄皮书"
+            ],
+            "evidence_grounded": true,
+            "schema_valid": true
+          },
+          "error": null,
+          "attempts": 1,
+          "latency_ms": 1547.0000000004802,
+          "events": [
+            {
+              "node": "concept_learning",
+              "model": "deepseek/deepseek-v4.1-flash",
+              "provider": "qiniu",
+              "provider_attempt": 1,
+              "usage": {
+                "prompt_tokens": 1005,
+                "completion_tokens": 68,
+                "total_tokens": 1073,
+                "completion_tokens_details": {},
+                "prompt_tokens_details": {
+                  "cached_tokens": 768
+                }
+              },
+              "requested_at": "2026-12-21T08:05:37.505414+00:00",
+              "http_elapsed_ms": 1469.0000000009604,
+              "http_status": 200,
+              "elapsed_ms": 1469.0000000009604,
+              "evaluation_attempt": 1,
+              "evaluation_attempt_failed": false
+            }
+          ]
+        },
+        {
+          "id": "1.4-011",
+          "split": "sealed_test",
+          "stratum": "normal",
+          "ok": true,
+          "output": {
+            "decision": "apply",
+            "reason": "learned",
+            "families": [
+              {
+                "name": "台灯",
+                "parent": null,
+                "aliases": [],
+                "specific_terms": [
+                  "米家台灯 Pro"
+                ]
+              }
+            ],
+            "aliases": [],
+            "evidence_grounded": true,
+            "schema_valid": true
+          },
+          "error": null,
+          "attempts": 1,
+          "latency_ms": 1515.9999999996217,
+          "events": [
+            {
+              "node": "concept_learning",
+              "model": "deepseek/deepseek-v4.1-flash",
+              "provider": "qiniu",
+              "provider_attempt": 1,
+              "usage": {
+                "prompt_tokens": 890,
+                "completion_tokens": 77,
+                "total_tokens": 967,
+                "completion_tokens_details": {},
+                "prompt_tokens_details": {
+                  "cached_tokens": 768
+                }
+              },
+              "requested_at": "2026-12-21T08:05:39.050701+00:00",
+              "http_elapsed_ms": 1452.9999999995198,
+              "http_status": 200,
+              "elapsed_ms": 1452.9999999995198,
+              "evaluation_attempt": 1,
+              "evaluation_attempt_failed": false
+            }
+          ]
+        },
+        {
+          "id": "1.4-012",
+          "split": "sealed_test",
+          "stratum": "boundary",
+          "ok": true,
+          "output": {
+            "decision": "apply",
+            "reason": "learned",
+            "families": [
+              {
+                "name": "篮球",
+                "parent": "球类",
+                "aliases": [],
+                "specific_terms": []
+              },
+              {
+                "name": "羽毛球拍",
+                "parent": "球拍",
+                "aliases": [],
+                "specific_terms": []
+              }
+            ],
+            "aliases": [],
+            "evidence_grounded": true,
+            "schema_valid": true
+          },
+          "error": null,
+          "attempts": 1,
+          "latency_ms": 1750.0,
+          "events": [
+            {
+              "node": "concept_learning",
+              "model": "deepseek/deepseek-v4.1-flash",
+              "provider": "qiniu",
+              "provider_attempt": 1,
+              "usage": {
+                "prompt_tokens": 1075,
+                "completion_tokens": 116,
+                "total_tokens": 1191,
+                "completion_tokens_details": {},
+                "prompt_tokens_details": {
+                  "cached_tokens": 768
+                }
+              },
+              "requested_at": "2026-12-21T08:05:40.549247+00:00",
+              "http_elapsed_ms": 1702.9999999995198,
+              "http_status": 200,
+              "elapsed_ms": 1702.9999999995198,
+              "evaluation_attempt": 1,
+              "evaluation_attempt_failed": false
+            }
+          ]
+        },
+        {
+          "id": "1.4-013",
+          "split": "sealed_test",
+          "stratum": "no_family",
+          "ok": true,
+          "output": {
+            "decision": "apply",
+            "reason": "no_family",
+            "families": [],
+            "aliases": [],
+            "evidence_grounded": true,
+            "schema_valid": true
+          },
+          "error": null,
+          "attempts": 1,
+          "latency_ms": 1422.0000000004802,
+          "events": [
+            {
+              "node": "concept_learning",
+              "model": "deepseek/deepseek-v4.1-flash",
+              "provider": "qiniu",
+              "provider_attempt": 1,
+              "usage": {
+                "prompt_tokens": 879,
+                "completion_tokens": 6,
+                "total_tokens": 885,
+                "completion_tokens_details": {},
+                "prompt_tokens_details": {
+                  "cached_tokens": 768
+                }
+              },
+              "requested_at": "2026-12-21T08:05:42.316442+00:00",
+              "http_elapsed_ms": 1359.0000000003783,
+              "http_status": 200,
+              "elapsed_ms": 1359.0000000003783,
+              "evaluation_attempt": 1,
+              "evaluation_attempt_failed": false
+            }
+          ]
+        },
+        {
+          "id": "1.4-014",
+          "split": "sealed_test",
+          "stratum": "no_family",
+          "ok": true,
+          "output": {
+            "decision": "apply",
+            "reason": "no_family",
+            "families": [],
+            "aliases": [],
+            "evidence_grounded": true,
+            "schema_valid": true
+          },
+          "error": null,
+          "attempts": 1,
+          "latency_ms": 1421.0000000002765,
+          "events": [
+            {
+              "node": "concept_learning",
+              "model": "deepseek/deepseek-v4.1-flash",
+              "provider": "qiniu",
+              "provider_attempt": 1,
+              "usage": {
+                "prompt_tokens": 884,
+                "completion_tokens": 6,
+                "total_tokens": 890,
+                "completion_tokens_details": {},
+                "prompt_tokens_details": {
+                  "cached_tokens": 768
+                }
+              },
+              "requested_at": "2026-12-21T08:05:43.736341+00:00",
+              "http_elapsed_ms": 1360.000000000582,
+              "http_status": 200,
+              "elapsed_ms": 1360.000000000582,
+              "evaluation_attempt": 1,
+              "evaluation_attempt_failed": false
+            }
+          ]
+        },
+        {
+          "id": "1.4-015",
+          "split": "sealed_test",
+          "stratum": "condition_word",
+          "ok": true,
+          "output": {
+            "decision": "apply",
+            "reason": "learned",
+            "families": [
+              {
+                "name": "帆布鞋",
+                "parent": null,
+                "aliases": [],
+                "specific_terms": []
+              }
+            ],
+            "aliases": [],
+            "evidence_grounded": true,
+            "schema_valid": true
+          },
+          "error": null,
+          "attempts": 1,
+          "latency_ms": 1375.0,
+          "events": [
+            {
+              "node": "concept_learning",
+              "model": "deepseek/deepseek-v4.1-flash",
+              "provider": "qiniu",
+              "provider_attempt": 1,
+              "usage": {
+                "prompt_tokens": 887,
+                "completion_tokens": 63,
+                "total_tokens": 950,
+                "completion_tokens_details": {},
+                "prompt_tokens_details": {
+                  "cached_tokens": 768
+                }
+              },
+              "requested_at": "2026-12-21T08:05:45.152980+00:00",
+              "http_elapsed_ms": 1311.9999999998981,
+              "http_status": 200,
+              "elapsed_ms": 1311.9999999998981,
+              "evaluation_attempt": 1,
+              "evaluation_attempt_failed": false
+            }
+          ]
+        },
+        {
+          "id": "1.4-016",
+          "split": "sealed_test",
+          "stratum": "short_tag",
+          "ok": true,
+          "output": {
+            "decision": "reject",
+            "reason": "forbidden_parent",
+            "families": [],
+            "aliases": [],
+            "evidence_grounded": true,
+            "schema_valid": true
+          },
+          "error": null,
+          "attempts": 1,
+          "latency_ms": 1797.0000000004802,
+          "events": [
+            {
+              "node": "concept_learning",
+              "model": "deepseek/deepseek-v4.1-flash",
+              "provider": "qiniu",
+              "provider_attempt": 1,
+              "usage": {
+                "prompt_tokens": 880,
+                "completion_tokens": 90,
+                "total_tokens": 970,
+                "completion_tokens_details": {},
+                "prompt_tokens_details": {
+                  "cached_tokens": 768
+                }
+              },
+              "requested_at": "2026-12-21T08:05:46.542155+00:00",
+              "http_elapsed_ms": 1734.999999998763,
+              "http_status": 200,
+              "elapsed_ms": 1734.999999998763,
+              "evaluation_attempt": 1,
+              "evaluation_attempt_failed": false
+            }
+          ]
+        }
+      ],
+      "usage": {
+        "accounting_version": "requests-1",
+        "calls": 0,
+        "successful_calls": 0,
+        "failed_calls": 0,
+        "retry_calls": 0,
+        "calls_in_failed_attempts": 0,
+        "failures": 0,
+        "input_tokens": 0,
+        "output_tokens": 0,
+        "known_input_tokens": 0,
+        "known_output_tokens": 0,
+        "calls_with_usage": 0,
+        "usage_coverage": null,
+        "currency": null,
+        "estimated_cost": 0,
+        "known_cost": 0,
+        "cost_min": 0,
+        "cost_max": 0,
+        "priced_calls": 0,
+        "price_coverage": null,
+        "bounded_calls": 0,
+        "cost_range_coverage": null,
+        "correct_samples": 13,
+        "cost_per_correct_sample": 0.0
+      },
+      "timing": {
+        "version": "timing-1",
+        "latency_ms": {
+          "count": 16,
+          "mean": 1554.6875,
+          "p50": 1531.500000000051,
+          "p95": 1784.9999999993997,
+          "sum": 24875.0
+        },
+        "elapsed_ms": {
+          "count": 0,
+          "mean": null,
+          "p50": null,
+          "p95": null,
+          "sum": null
+        },
+        "http_elapsed_ms": {
+          "count": 0,
+          "mean": null,
+          "p50": null,
+          "p95": null,
+          "sum": null
+        }
+      },
+      "metrics": {
+        "valid_rate": 1.0,
+        "schema_valid_rate": 1.0,
+        "accept_accuracy": 0.9375,
+        "family_f1": 0.9230769230769231,
+        "alias_f1": 0.6666666666666666,
+        "evidence_grounded_rate": 1.0,
+        "p95_latency_ms": 1784.9999999993997,
+        "outcome_accuracy": 0.9375,
+        "family_scored_count": 13,
+        "alias_scored_count": 3,
+        "specific_term_f1": 0.6,
+        "specific_term_recall": 0.75,
+        "specific_term_precision": 0.6,
+        "specific_term_gold_count": 4,
+        "specific_term_predicted_count": 5
+      }
+    }
+  ],
+  "checks": {
+    "text-primary": {
+      "1.4": {
+        "valid_rate": {
+          "value": 1.0,
+          "rule": {
+            "min": 0.98,
+            "hard": true
+          },
+          "pass": true
+        },
+        "schema_valid_rate": {
+          "value": 1.0,
+          "rule": {
+            "min": 0.98,
+            "hard": true
+          },
+          "pass": true
+        },
+        "accept_accuracy": {
+          "value": 0.9375,
+          "rule": {
+            "min": 0.8,
+            "hard": true
+          },
+          "pass": true
+        },
+        "family_f1": {
+          "value": 0.9230769230769231,
+          "rule": {
+            "min": 0.7,
+            "hard": true
+          },
+          "pass": true
+        },
+        "alias_f1": {
+          "value": 0.6666666666666666,
+          "rule": {
+            "min": 0.7,
+            "hard": true
+          },
+          "pass": false
+        },
+        "evidence_grounded_rate": {
+          "value": 1.0,
+          "rule": {
+            "min": 1.0,
+            "hard": true
+          },
+          "pass": true
+        },
+        "p95_latency_ms": {
+          "value": 1784.9999999993997,
+          "rule": {
+            "max": 20000,
+            "hard": true
+          },
+          "pass": true
+        }
+      }
+    }
+  },
+  "timing_by_candidate": {
+    "text-primary": {
+      "version": "timing-1",
+      "latency_ms": {
+        "count": 16,
+        "mean": 1554.6875,
+        "p50": 1531.500000000051,
+        "p95": 1784.9999999993997,
+        "sum": 24875.0
+      },
+      "elapsed_ms": {
+        "count": 0,
+        "mean": null,
+        "p50": null,
+        "p95": null,
+        "sum": null
+      },
+      "http_elapsed_ms": {
+        "count": 0,
+        "mean": null,
+        "p50": null,
+        "p95": null,
+        "sum": null
+      }
+    }
+  },
+  "usage_by_candidate": {
+    "text-primary": {
+      "accounting_version": "requests-1",
+      "calls": 0,
+      "successful_calls": 0,
+      "failed_calls": 0,
+      "retry_calls": 0,
+      "calls_in_failed_attempts": 0,
+      "failures": 0,
+      "input_tokens": 0,
+      "output_tokens": 0,
+      "known_input_tokens": 0,
+      "known_output_tokens": 0,
+      "calls_with_usage": 0,
+      "usage_coverage": null,
+      "currency": null,
+      "estimated_cost": 0,
+      "known_cost": 0,
+      "cost_min": 0,
+      "cost_max": 0,
+      "priced_calls": 0,
+      "price_coverage": null,
+      "bounded_calls": 0,
+      "cost_range_coverage": null,
+      "correct_samples": 13,
+      "cost_per_correct_sample": 0.0
+    }
+  }
+}

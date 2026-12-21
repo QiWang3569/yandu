@@ -1,0 +1,112 @@
+{
+  "schema": 2,
+  "version": "2026-12-21-final-v1",
+  "frozen_at": "2026-12-21T08:51:01Z",
+  "git_sha_at_freeze": "0789770bccf53cd3c3d1b83509f472b8daca7848",
+  "frozen_by": "AI-drafted, pending human review",
+  "purpose": "independent_final_test",
+  "source_version": "independent synthetic set authored and frozen before a single run",
+  "hash_format": "sha256; LF for JSONL, raw bytes for images",
+  "splits": {
+    "sealed_test": 68
+  },
+  "files": {
+    "item_text_1_1.jsonl": {
+      "sha256": "0fdcbb13de775231725ca1675bad7b77cf5e0e099197910edb8ede27834d950f",
+      "rows": 13,
+      "annotators": [
+        "AI-drafted, pending review"
+      ],
+      "splits": {
+        "sealed_test": 13
+      }
+    },
+    "vision_1_2.jsonl": {
+      "sha256": "334e315a08129260e8f4451fce73819593b280b2dbbc35da613ebf4341d3d30a",
+      "rows": 8,
+      "annotators": [
+        "AI-revised, pending review"
+      ],
+      "splits": {
+        "sealed_test": 8
+      }
+    },
+    "intent_2_1.jsonl": {
+      "sha256": "0d812ac5bab3246f08850784692048efe00aacd8b794f28e58a9bd1113144d33",
+      "rows": 12,
+      "annotators": [
+        "AI-drafted, pending review"
+      ],
+      "splits": {
+        "sealed_test": 12
+      }
+    },
+    "recall_2_3.jsonl": {
+      "sha256": "a84d239dff7dd422bbe8145ea76ec2d61d2d5acf45c1cb85a04060439f6e9ce9",
+      "rows": 8,
+      "annotators": [
+        "AI-drafted, pending review"
+      ],
+      "splits": {
+        "sealed_test": 8
+      }
+    },
+    "review_2_4.jsonl": {
+      "sha256": "ec8e578cfc7e053529e9f58bb0dfecf8fa22b5283695ceef0515ff5e839de65e",
+      "rows": 16,
+      "annotators": [
+        "AI-drafted, pending review"
+      ],
+      "splits": {
+        "sealed_test": 16
+      }
+    },
+    "concepts_1_4.jsonl": {
+      "sha256": "3b26efc45d22153c99fa0402e2f42cb86dcfedf2cb3fdd35fb71ac8ba736235d",
+      "rows": 11,
+      "annotators": [
+        "AI-drafted, pending review"
+      ],
+      "splits": {
+        "sealed_test": 11
+      }
+    },
+    "items_pool_2_3.jsonl": {
+      "sha256": "6438aa991f717f4fb52bfe1554502723c314d864d3b9a1f01cb1ef8fad234ae0",
+      "rows": 33,
+      "annotators": []
+    },
+    "final-v1/images/1.2-101.jpg": {
+      "sha256": "6c41b80d6de03194879ad235bb9e71e86e0d1452feb4049edbfba25ba72ee562",
+      "bytes": 36111
+    },
+    "final-v1/images/1.2-102.jpg": {
+      "sha256": "762aee54d19d223b63676df7e3fedf363b98a2bf817735de78ab7dcc6232d1b1",
+      "bytes": 83205
+    },
+    "final-v1/images/1.2-103.jpg": {
+      "sha256": "084a5cf21ca715a9fa1c8e4c4829be7ee6cb58f3946f123f7bf2bbbc15e56f10",
+      "bytes": 79899
+    },
+    "final-v1/images/1.2-104.jpg": {
+      "sha256": "4b839a35292a245e76e8fecd182faa2c805710ffbf00137ae7694d3c7f13d061",
+      "bytes": 69132
+    },
+    "final-v1/images/1.2-105.jpg": {
+      "sha256": "4c4b335f73c418ee1d287886e7744b142a1b87c6c189735d9285b6049464cf2d",
+      "bytes": 78148
+    },
+    "final-v1/images/1.2-106.jpg": {
+      "sha256": "bd615d027a98ccd09cbba81c07030f6d276b0fb09ce641c1b9be257cc2e7bd86",
+      "bytes": 45895
+    },
+    "final-v1/images/1.2-107.jpg": {
+      "sha256": "cea27869d5051c247c2b74cca2bd30c10002c8717f163b1a63092f67ef7104b3",
+      "bytes": 100451
+    },
+    "final-v1/images/1.2-108.jpg": {
+      "sha256": "12cd175d151c25e8ead91c70ff3637de00911f0ea7bf52df2132e23b655c0095",
+      "bytes": 38886
+    }
+  }
+}

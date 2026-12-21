@@ -97,6 +97,16 @@ def exclusion_status(term: str, source: Sequence[str]) -> Status:
     return exclusion_evidence(term, source)[0]
 
 
+def criterion_supported(term: str, quote: str) -> bool:
+    """Whether a verbatim quote positively evidences a requirement or attribute."""
+    term = term.strip()
+    if not term:
+        return False
+    if term == '商品':
+        return bool(quote.strip())
+    return exclusion_evidence(term, [quote])[0] == 'present'
+
+
 def required_conflict(term: str, source: Sequence[str]) -> str | None:
     """Return evidence contradicting a required term, even if a tag repeats it."""
     term = term.strip()

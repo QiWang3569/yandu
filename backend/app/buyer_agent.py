@@ -1,12 +1,14 @@
 """Bounded buyer workflow: read supplied candidates, never execute model instructions."""
 import json
+import time
 from typing import Literal
 
 import httpx
 from pydantic import Field
 
-from .config import Settings
-from .exclusions import exclusion_evidence, required_conflict
+from .config import Settings, model_for
+from .exclusions import criterion_supported, exclusion_evidence, required_conflict
+from .json_output import extract_json_object
 from .observability import collect_provider_usage, model_operation
 from .provider_accounting import observe_response, provider_request
 from .schemas import StrictModel
@@ -80,19 +82,32 @@ class Assessment(StrictModel):
 
         citations = {e.criterion for e in result.evidence}
         missing = set(keywords) - citations
+        required_present = bool(keywords) and all(
+            exclusion_evidence(k, source)[0] == 'present' for k in keywords
+        )
         # Keep a rejection supported by independent evidence of a wrong
         # required item. An unproven exclusion alone cannot drop the item.
         if result.verdict == 'NO_MATCH' and exclusions:
             required_cited = citations.intersection(keywords)
-            required_present = keywords and all(
-                exclusion_evidence(k, source)[0] == 'present' for k in keywords
-            )
             if not required_cited or (unknown and required_present):
                 result.verdict = 'UNCERTAIN'
                 if not unknown and not result.questions:
                     result.questions = ['请确认商品是否符合所需条件？']
+        # Rejecting a listing whose required terms are all positively present,
+        # with no explicit conflict or exclusion, is premature confirmation.
+        if result.verdict == 'NO_MATCH' and required_present:
+            result.verdict = 'UNCERTAIN'
+            if not result.questions:
+                result.questions = ['请确认商品是否符合所需条件？']
 
         if result.verdict in {'MATCH', 'UNCERTAIN'}:
+            unsupported = set()
+            if result.verdict == 'MATCH':
+                for term in keywords:
+                    quotes = [e.quote for e in result.evidence if e.criterion == term]
+                    if not any(criterion_supported(term, quote) for quote in quotes):
+                        unsupported.add(term)
+            missing |= unsupported
             if (missing and result.verdict == 'MATCH') or unknown:
                 result.verdict = 'UNCERTAIN'
                 questions = [f'请确认商品是否满足“{k}”这一条件？' for k in sorted(missing)]
@@ -109,29 +124,60 @@ class Assessment(StrictModel):
         return result
 
 
-def chat_json(system: str, payload, settings: Settings, max_tokens=2500, observer=None):
-    try:
-        options = {'thinking': {'type': settings.model_thinking}} if settings.model_thinking else {}
-        with httpx.Client(timeout=settings.model_timeout) as client:
-            with provider_request(observer, 'chat', settings.deepseek_model, url=settings.deepseek_url) as event:
-                response = client.post(settings.deepseek_url.rstrip('/') + '/chat/completions',
-                    headers={'Authorization': f'Bearer {settings.deepseek_key}'},
-                    json={'model': settings.deepseek_model, 'temperature': 0.1, 'max_tokens': max_tokens,
-                          'response_format': {'type': 'json_object'}, **options,
-                          'messages': [{'role': 'system', 'content': system},
-                                       {'role': 'user', 'content': json.dumps(payload, ensure_ascii=False)}]})
-                observe_response(response, event)
-                response.raise_for_status()
-                body = response.json()
-                collect_provider_usage(body)
-                if body['choices'][0].get('finish_reason') == 'length':
-                    raise ValueError('Truncated JSON')
-                result = json.loads(body['choices'][0]['message']['content'])
-                if not isinstance(result, dict):
-                    raise ValueError('Expected JSON object')
-                return result
-    except (httpx.HTTPError, ValueError, KeyError, IndexError, TypeError, AttributeError) as error:
-        raise ModelUnavailable('model_unavailable', code=_provider_error_code(error)) from None
+def _retryable_provider_error(error):
+    if isinstance(error, httpx.HTTPStatusError):
+        status = error.response.status_code
+        return status == 429 or status >= 500
+    return not isinstance(error, httpx.HTTPError)
+
+
+def chat_json(system: str, payload, settings: Settings, max_tokens=2500, observer=None, *,
+              schema=None, validator=None, attempts=1, node=None):
+    event_node = node or 'chat'
+    model = model_for(event_node, settings)
+    options = {'thinking': {'type': settings.model_thinking}} if settings.model_thinking else {}
+    messages = [{'role': 'system', 'content': system},
+                {'role': 'user', 'content': json.dumps(payload, ensure_ascii=False)}]
+    total = max(1, attempts)
+    for attempt in range(1, total + 1):
+        repair = None
+        try:
+            with httpx.Client(timeout=settings.model_timeout) as client:
+                with provider_request(observer, event_node, model, attempt=attempt, url=settings.deepseek_url) as event:
+                    response = client.post(settings.deepseek_url.rstrip('/') + '/chat/completions',
+                        headers={'Authorization': f'Bearer {settings.deepseek_key}'},
+                        json={'model': model, 'temperature': 0.1, 'max_tokens': max_tokens,
+                              'response_format': {'type': 'json_object'}, **options, 'messages': messages})
+                    observe_response(response, event)
+                    response.raise_for_status()
+                    body = response.json()
+                    collect_provider_usage(body)
+                    choice = body['choices'][0]
+                    content = choice['message']['content']
+                    repair = content if isinstance(content, str) else None
+                    if choice.get('finish_reason') == 'length':
+                        raise ValueError('Truncated JSON')
+                    result = extract_json_object(content)
+                    if schema is not None:
+                        schema.model_validate(result)
+                    if validator is not None:
+                        return validator(result)
+                    return result
+        except (httpx.HTTPError, ValueError, KeyError, IndexError, TypeError, AttributeError) as error:
+            code = getattr(error, 'code', None) or _provider_error_code(error)
+            if attempt < total and _retryable_provider_error(error):
+                if repair is not None:
+                    messages = [*messages,
+                                {'role': 'assistant', 'content': repair},
+                                {'role': 'user', 'content': '上一次回复不是完整且符合要求的 JSON。'
+                                 '请只返回修正后的完整 JSON 对象，不要 Markdown 代码块或解释。'}]
+                time.sleep(0.5)
+                continue
+            raise ModelUnavailable('model_unavailable', code=code) from None
+
+
+class _InvalidAssessment(ValueError):
+    code = 'invalid_assessment'
 
 
 def review_candidates(intent: dict, items: list[dict], settings: Settings, *,
@@ -163,16 +209,16 @@ def review_candidates(intent: dict, items: list[dict], settings: Settings, *,
     if variant == 'B':
         system += ('逐条核对必需项与排除项。例：买家要求蓝牙且不要接收器，商品只写“无线”时判 UNCERTAIN，'
                    '问清连接方式；商品明确写“仅支持接收器”时判 NO_MATCH。偏好颜色没写不影响硬条件。')
-    with model_operation('candidate_review'):
-        response = chat_json(system, {'intent': intent, 'items': items}, settings, max_tokens=5000,
-                             **({'observer': observer} if observer is not None else {}))
+    def parse_batch(response):
         try:
-            if set(response) != {'assessments'} or not isinstance(response['assessments'], list):
+            if not isinstance(response, dict) or set(response) != {'assessments'} or not isinstance(response['assessments'], list):
                 raise ValueError('Invalid batch')
             by_id = {i['id']: i for i in items}
             results = []
             seen = set()
             for value in response['assessments']:
+                if not isinstance(value, dict):
+                    raise ValueError('Invalid assessment')
                 item_id = value['item_id']
                 if item_id not in by_id or item_id in seen:
                     raise ValueError('Unknown or duplicate candidate')
@@ -182,4 +228,15 @@ def review_candidates(intent: dict, items: list[dict], settings: Settings, *,
                 raise ValueError('Missing candidate')
             return results
         except (ValueError, KeyError, TypeError):
+            raise _InvalidAssessment('invalid_assessment') from None
+
+    with model_operation('candidate_review'):
+        try:
+            results = chat_json(system, {'intent': intent, 'items': items}, settings, max_tokens=5000,
+                                validator=parse_batch, attempts=2, node='candidate_review',
+                                **({'observer': observer} if observer is not None else {}))
+            if not isinstance(results, list):
+                results = parse_batch(results)
+            return results
+        except _InvalidAssessment:
             raise ModelUnavailable('invalid_assessment', code='invalid_assessment') from None

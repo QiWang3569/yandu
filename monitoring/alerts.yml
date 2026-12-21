@@ -1,0 +1,96 @@
+groups:
+  - name: yandu-service
+    rules:
+      - alert: YanduTargetDown
+        expr: up{job="yandu-fastapi"} == 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: '燕渡应用指标抓取失败'
+          description: 'Prometheus 连续 2 分钟无法抓取 app:8000/metrics，请检查应用容器、网络与 /metrics 响应。'
+
+      - alert: YanduHttp5xxRateHigh
+        expr: |
+          sum(rate(http_requests_total{status=~"5.."}[10m]))
+          / clamp_min(sum(rate(http_requests_total[10m])), 1e-9)
+          > 0.01
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: '燕渡 HTTP 5xx 比例超过 1%'
+          description: '过去 10 分钟 5xx 比例为 {{ $value | humanizePercentage }}，请检查接口日志与依赖服务。'
+
+      - alert: YanduOverloadShedding
+        expr: increase(yandu_overload_shed_total[10m]) > 0
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: '燕渡触发过载优雅降级'
+          description: '过去 10 分钟有 {{ $value }} 次请求因过载返回 SERVICE_BUSY，请核对压测或线上流量。'
+
+      - alert: YanduVisitorEventsDropped
+        expr: increase(yandu_visitor_events_dropped_total[10m]) > 0
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: '燕渡访客埋点队列过载丢事件'
+          description: '过去 10 分钟丢弃 {{ $value }} 条访客事件，漏斗与 UV 指标可能偏低。'
+
+  - name: yandu-ai
+    rules:
+      - alert: YanduModelErrorRateHigh
+        expr: |
+          sum(rate(yandu_model_calls_total{status="error"}[10m]))
+          / clamp_min(sum(rate(yandu_model_calls_total[10m])), 1e-9)
+          > 0.05
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: '燕渡 AI 节点错误率超过 5%'
+          description: '过去 10 分钟模型操作错误率为 {{ $value | humanizePercentage }}，请检查模型供应商与日志中的 code。'
+
+      - alert: YanduModelFallbacks
+        expr: increase(yandu_model_fallbacks_total[15m]) > 0
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: '燕渡 AI 节点回退到本地规则'
+          description: '节点 {{ $labels.node }} 在 15 分钟内回退 {{ $value }} 次，请核对模型配置或供应商可用性。'
+
+      - alert: YanduModelLatencyHigh
+        expr: |
+          histogram_quantile(
+            0.95,
+            sum by (le, node) (
+              rate(yandu_model_latency_seconds_bucket{
+                node=~"intent_parse|item_parse|candidate_review|concept_learning"
+              }[10m])
+            )
+          ) > 20
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: '燕渡 AI 节点 p95 延迟超过 20 秒'
+          description: '节点 {{ $labels.node }} 过去 10 分钟 p95 为 {{ $value | humanizeDuration }}，超过评测门槛 20s。'
+
+      - alert: YanduVisionLatencyHigh
+        expr: |
+          histogram_quantile(
+            0.95,
+            sum by (le, node) (
+              rate(yandu_model_latency_seconds_bucket{node=~"vision_draft|vision_batch"}[10m])
+            )
+          ) > 30
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: '燕渡识图节点 p95 延迟超过 30 秒'
+          description: '节点 {{ $labels.node }} 过去 10 分钟 p95 为 {{ $value | humanizeDuration }}，超过评测门槛 30s。'

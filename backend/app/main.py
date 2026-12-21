@@ -2025,16 +2025,11 @@ def create_app(settings: Settings | None = None):
             if intent.status == 'COMPLETED':
                 raise HTTPException(409, '该代蹲任务已经结束')
             if data.item_id:
-                if data.source == 'catalog':
-                    item = get_item(db, data.item_id, user)
-                    if item.seller_id == user.id:
-                        raise HTTPException(422, '不能选择自己发布的商品')
-                else:
-                    notice = db.scalar(select(Notification).where(Notification.intent_id == intent_id,
-                                       Notification.item_id == data.item_id))
-                    if not notice:
-                        raise HTTPException(422, '请选择此任务的提醒，或从商品详情关联')
-                record_selection(db, intent, data.item_id, data.source)
+                notice = db.scalar(select(Notification).where(Notification.intent_id == intent_id,
+                                   Notification.item_id == data.item_id))
+                if not notice:
+                    raise HTTPException(422, '请选择此任务的提醒')
+                record_selection(db, intent, data.item_id, 'notification')
             intent.status = 'COMPLETED'
             intent.completed_item_id = data.item_id
             sync_wanted(db, intent)

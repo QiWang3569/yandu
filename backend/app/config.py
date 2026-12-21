@@ -26,6 +26,10 @@ class Settings:
     deepseek_key: str = field(default_factory=lambda: os.getenv('DEEPSEEK_API_KEY', ''))
     deepseek_url: str = field(default_factory=lambda: os.getenv('DEEPSEEK_BASE_URL', 'https://api.deepseek.com'))
     deepseek_model: str = field(default_factory=lambda: os.getenv('DEEPSEEK_MODEL', 'deepseek-chat'))
+    intent_model: str | None = field(default_factory=lambda: (os.getenv('INTENT_MODEL') or '').strip() or None)
+    item_model: str | None = field(default_factory=lambda: (os.getenv('ITEM_MODEL') or '').strip() or None)
+    review_model: str | None = field(default_factory=lambda: (os.getenv('REVIEW_MODEL') or '').strip() or None)
+    concept_model: str | None = field(default_factory=lambda: (os.getenv('CONCEPT_MODEL') or '').strip() or None)
     model_thinking: str | None = field(default_factory=lambda: os.getenv('MODEL_THINKING'))
     vision_enabled: bool = field(default_factory=lambda: os.getenv('VISION_ENABLED', 'false').lower() == 'true')
     vision_key: str = field(default_factory=lambda: os.getenv('VISION_API_KEY', ''), repr=False)
@@ -73,6 +77,9 @@ class Settings:
             raise ValueError('EMBEDDING_MODE must be local or remote')
         if self.model_thinking not in {None, 'enabled', 'disabled'}:
             raise ValueError('MODEL_THINKING must be enabled or disabled when set')
+        if any(value is not None and not value.strip()
+               for value in (self.intent_model, self.item_model, self.review_model, self.concept_model)):
+            raise ValueError('Per-node model overrides must not be blank')
         if self.ai_mode == 'remote' and not self.deepseek_key:
             raise ValueError('Remote AI mode requires DEEPSEEK_API_KEY')
         if self.embedding_mode == 'remote' and not self.embedding_key:
@@ -115,3 +122,16 @@ class Settings:
     @property
     def chat_email_ready(self):
         return self.chat_email_enabled and bool(self.public_app_url and self.smtp_host and self.smtp_from)
+
+
+NODE_MODEL_FIELDS = {
+    'intent_parse': 'intent_model',
+    'item_parse': 'item_model',
+    'candidate_review': 'review_model',
+    'concept_learning': 'concept_model',
+}
+
+
+def model_for(node, settings):
+    field_name = NODE_MODEL_FIELDS.get(node)
+    return (getattr(settings, field_name) if field_name else None) or settings.deepseek_model

@@ -1,0 +1,240 @@
+{
+  "dataset_version": "2026-12-21-final-v1",
+  "dataset_sha": {
+    "item_text_1_1.jsonl": "0fdcbb13de775231725ca1675bad7b77cf5e0e099197910edb8ede27834d950f",
+    "vision_1_2.jsonl": "334e315a08129260e8f4451fce73819593b280b2dbbc35da613ebf4341d3d30a",
+    "intent_2_1.jsonl": "0d812ac5bab3246f08850784692048efe00aacd8b794f28e58a9bd1113144d33",
+    "recall_2_3.jsonl": "a84d239dff7dd422bbe8145ea76ec2d61d2d5acf45c1cb85a04060439f6e9ce9",
+    "review_2_4.jsonl": "ec8e578cfc7e053529e9f58bb0dfecf8fa22b5283695ceef0515ff5e839de65e",
+    "concepts_1_4.jsonl": "3b26efc45d22153c99fa0402e2f42cb86dcfedf2cb3fdd35fb71ac8ba736235d",
+    "items_pool_2_3.jsonl": "6438aa991f717f4fb52bfe1554502723c314d864d3b9a1f01cb1ef8fad234ae0",
+    "final-v1/images/1.2-101.jpg": "6c41b80d6de03194879ad235bb9e71e86e0d1452feb4049edbfba25ba72ee562",
+    "final-v1/images/1.2-102.jpg": "762aee54d19d223b63676df7e3fedf363b98a2bf817735de78ab7dcc6232d1b1",
+    "final-v1/images/1.2-103.jpg": "084a5cf21ca715a9fa1c8e4c4829be7ee6cb58f3946f123f7bf2bbbc15e56f10",
+    "final-v1/images/1.2-104.jpg": "4b839a35292a245e76e8fecd182faa2c805710ffbf00137ae7694d3c7f13d061",
+    "final-v1/images/1.2-105.jpg": "4c4b335f73c418ee1d287886e7744b142a1b87c6c189735d9285b6049464cf2d",
+    "final-v1/images/1.2-106.jpg": "bd615d027a98ccd09cbba81c07030f6d276b0fb09ce641c1b9be257cc2e7bd86",
+    "final-v1/images/1.2-107.jpg": "cea27869d5051c247c2b74cca2bd30c10002c8717f163b1a63092f67ef7104b3",
+    "final-v1/images/1.2-108.jpg": "12cd175d151c25e8ead91c70ff3637de00911f0ea7bf52df2132e23b655c0095"
+  },
+  "dataset_purpose": "independent_final_test",
+  "dataset_verified": true,
+  "git_sha": "0789770bccf53cd3c3d1b83509f472b8daca7848",
+  "git_dirty": true,
+  "prompt_versions": {
+    "1.1": "item-2",
+    "1.2": "vision-publish-4",
+    "2.1": "intent-3",
+    "2.3": "app-retrieval-1",
+    "2.4": "review-2",
+    "1.4": "concept-4"
+  },
+  "models": {
+    "text": [
+      {
+        "id": "text-primary",
+        "model": "deepseek/deepseek-v4.1-flash",
+        "pricing": {
+          "price_model": "deepseek/deepseek-v4.1-flash",
+          "provider": "qiniu"
+        }
+      }
+    ],
+    "vision": [
+      {
+        "id": "vision-primary",
+        "model": "qwen/qwen3.7-flash",
+        "pricing": {
+          "price_model": "qwen/qwen3.7-flash",
+          "provider": "qiniu"
+        }
+      }
+    ]
+  },
+  "request_plan": {
+    "estimated_model_calls": 60,
+    "max_model_calls": 204,
+    "attempts": 3,
+    "internal_vision_attempts": 2,
+    "plan": [
+      {
+        "node": "1.1",
+        "candidate": "text-primary",
+        "calls": 13,
+        "max_calls": 39
+      },
+      {
+        "node": "1.2",
+        "candidate": "vision-primary",
+        "calls": 8,
+        "max_calls": 48
+      },
+      {
+        "node": "2.1",
+        "candidate": "text-primary",
+        "calls": 12,
+        "max_calls": 36
+      },
+      {
+        "node": "2.4",
+        "candidate": "text-primary",
+        "calls": 16,
+        "max_calls": 48
+      },
+      {
+        "node": "1.4",
+        "candidate": "text-primary",
+        "calls": 11,
+        "max_calls": 33
+      }
+    ]
+  },
+  "max_calls": null,
+  "cost_accounting": "requests-1",
+  "unavailable": [],
+  "fixture": false,
+  "offline": false,
+  "split": "sealed_test",
+  "generated_at": "2026-12-21T08:53:38.178205+00:00",
+  "thresholds": {
+    "schema": 1,
+    "global": {
+      "valid_rate": {
+        "min": 0.98,
+        "hard": true
+      }
+    },
+    "1.1": {
+      "field_macro_f1": {
+        "min": 0.85,
+        "hard": true
+      },
+      "clarification_accuracy": {
+        "min": 0.8,
+        "hard": false
+      },
+      "p95_latency_ms": {
+        "max": 20000,
+        "hard": true
+      }
+    },
+    "1.2": {
+      "status_accuracy": {
+        "min": 0.8,
+        "hard": true
+      },
+      "category_accuracy": {
+        "min": 0.8,
+        "hard": true
+      },
+      "unsupported_attribute_rate": {
+        "max": 0.05,
+        "hard": true
+      },
+      "p95_latency_ms": {
+        "max": 30000,
+        "hard": true
+      }
+    },
+    "2.1": {
+      "field_macro_f1": {
+        "min": 0.85,
+        "hard": true
+      },
+      "hard_field_exact": {
+        "min": 0.9,
+        "hard": true
+      },
+      "quote_recall": {
+        "min": 0.95,
+        "hard": true
+      },
+      "injection_structure_rate": {
+        "min": 1.0,
+        "hard": true
+      },
+      "p95_latency_ms": {
+        "max": 20000,
+        "hard": true
+      }
+    },
+    "2.3": {
+      "display_missed_count": {
+        "max": 0,
+        "hard": true
+      },
+      "display_forbidden_count": {
+        "max": 0,
+        "hard": true
+      },
+      "display_weak_as_exact_count": {
+        "max": 0,
+        "hard": false
+      },
+      "buyer_missed_count": {
+        "max": 0,
+        "hard": false
+      },
+      "recall_at_10": {
+        "min": 0.8,
+        "hard": true
+      },
+      "p95_latency_ms": {
+        "max": 5000,
+        "hard": false
+      }
+    },
+    "1.4": {
+      "schema_valid_rate": {
+        "min": 0.98,
+        "hard": true
+      },
+      "accept_accuracy": {
+        "min": 0.8,
+        "hard": true
+      },
+      "family_f1": {
+        "min": 0.7,
+        "hard": true
+      },
+      "alias_f1": {
+        "min": 0.7,
+        "hard": true
+      },
+      "evidence_grounded_rate": {
+        "min": 1.0,
+        "hard": true
+      },
+      "p95_latency_ms": {
+        "max": 20000,
+        "hard": true
+      }
+    },
+    "2.4": {
+      "verdict_accuracy": {
+        "min": 0.8,
+        "hard": false
+      },
+      "match_recall": {
+        "min": 0.85,
+        "hard": true
+      },
+      "grounding_rate": {
+        "min": 1.0,
+        "hard": true
+      },
+      "exclusion_false_accept": {
+        "max": 0,
+        "hard": true
+      },
+      "preference_only_reject": {
+        "max": 0,
+        "hard": true
+      },
+      "p95_latency_ms": {
+        "max": 20000,
+        "hard": true
+      }
+    }
+  }
+}

@@ -3,7 +3,7 @@ from threading import Event
 
 from sqlalchemy import select
 
-from app.models import Intent, Item, now
+from app.models import Intent, Item, Notification, now
 from app.recall_telemetry import RecallRound, RecallSelection, run_shadow, summary
 from conftest import login
 
@@ -23,7 +23,14 @@ def reports(db):
     return {(row['metric'], row['variant']): row for row in summary(db, moment - timedelta(days=1), moment + timedelta(seconds=1), include_demo=True)}
 
 
-def test_catalog_selection_uses_frozen_first_eligible_round_and_paired_shadow(client, app, monkeypatch):
+def add_notice(factory, task_id, item_id='sample-1'):
+    with factory.begin() as db:
+        if not db.scalar(select(Notification.id).where(Notification.intent_id == task_id, Notification.item_id == item_id)):
+            buyer_id = db.get(Intent, task_id).buyer_id
+            db.add(Notification(buyer_id=buyer_id, intent_id=task_id, item_id=item_id, score=1, reason='测试匹配'))
+
+
+def test_notification_selection_uses_frozen_first_eligible_round_and_paired_shadow(client, app, monkeypatch):
     login(client)
     settings, factory = app.state.settings, app.state.session_factory
     # Enable for this task after startup; run the background step synchronously without a provider.
@@ -35,12 +42,15 @@ def test_catalog_selection_uses_frozen_first_eligible_round_and_paired_shadow(cl
         assert next(row for row in first.inventory if row['id'] == 'sample-1')['eligible']
         db.get(Item, 'sample-1').title = '指针设备，标题已修改'
     # Later match would hit; the earlier snapshot is still the reference.
+    rejected = client.post(f'/api/v1/intents/{task_id}/complete', json={'item_id': 'sample-1'})
+    assert rejected.status_code == 422
     app.state.matching._match(task_id, 'sample-1')
-    response = client.post(f'/api/v1/intents/{task_id}/complete', json={'item_id': 'sample-1', 'source': 'catalog'})
+    add_notice(factory, task_id)
+    response = client.post(f'/api/v1/intents/{task_id}/complete', json={'item_id': 'sample-1'})
     assert response.status_code == 200
     with factory() as db:
         pair = db.scalar(select(RecallSelection).where(RecallSelection.intent_id == task_id))
-        assert pair.round_id == first.id and pair.source == 'catalog'
+        assert pair.round_id == first.id and pair.source == 'notification'
         data = reports(db)
         assert data['已选商品中未进入候选的占比', '向量']['value'] is None
         assert data['已选商品中未进入候选的占比', '线上全部可核配对']['value'] == 100
@@ -69,12 +79,14 @@ def test_condition_revision_and_no_snapshot_do_not_count_as_misses(client, app):
         old_version = db.get(Intent, task).condition_version
     changed = client.patch(f'/api/v1/intents/{task}/details', json=task_payload(word='鼠标', budget=50))
     assert changed.status_code == 200
-    assert client.post(f'/api/v1/intents/{task}/complete', json={'source': 'catalog', 'item_id': 'sample-1'}).status_code == 200
+    add_notice(app.state.session_factory, task)
+    assert client.post(f'/api/v1/intents/{task}/complete', json={'item_id': 'sample-1'}).status_code == 200
     second = create_task(client)
     with app.state.session_factory.begin() as db:
         for batch in db.scalars(select(RecallRound).where(RecallRound.intent_id == second)):
             db.delete(batch)
-    assert client.post(f'/api/v1/intents/{second}/complete', json={'source': 'catalog', 'item_id': 'sample-1'}).status_code == 200
+    add_notice(app.state.session_factory, second)
+    assert client.post(f'/api/v1/intents/{second}/complete', json={'item_id': 'sample-1'}).status_code == 200
     third = create_task(client)
     assert client.post(f'/api/v1/intents/{third}/complete', json={}).status_code == 200
     with app.state.session_factory() as db:
@@ -120,7 +132,8 @@ def test_prior_uninstrumented_round_cannot_be_replaced_by_a_later_snapshot(clien
         for batch in db.scalars(select(RecallRound).where(RecallRound.intent_id == task)):
             db.delete(batch)
     app.state.matching._match(task, 'sample-1')
-    assert client.post(f'/api/v1/intents/{task}/complete', json={'item_id': 'sample-1', 'source': 'catalog'}).status_code == 200
+    add_notice(factory, task)
+    assert client.post(f'/api/v1/intents/{task}/complete', json={'item_id': 'sample-1'}).status_code == 200
     with factory() as db:
         pair = db.scalar(select(RecallSelection).where(RecallSelection.intent_id == task))
         assert pair.status == 'missing_round' and pair.round_id is None
